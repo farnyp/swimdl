@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import device
 import engine
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 HOST = "127.0.0.1"
 PORTS = range(8642, 8652)  # first free one; 8642 unless another program has it
 PORT = PORTS[0]
@@ -478,16 +478,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": _friendly(e)})
 
     def do_POST(self):
-        if not self._host_ok() or not self._key_ok():
-            return self._send(403, {"error": "forbidden"})
         try:
             length = int(self.headers.get("Content-Length", 0) or 0)
         except ValueError:
-            return self._send(400, {"error": "bad length"})
+            length = -1
         if not 0 <= length <= 1_000_000:
-            return self._send(413, {"error": "too big"})
+            self.close_connection = True
+            return self._send(413, {"error": "too big"}, headers={"Connection": "close"})
+        # Read the body before answering, even to refuse: answering with it
+        # unread makes Windows reset the connection.
+        raw = self.rfile.read(length)
+        if not self._host_ok() or not self._key_ok():
+            return self._send(403, {"error": "forbidden"})
         try:
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = json.loads(raw or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
         try:
