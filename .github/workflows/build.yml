@@ -62,7 +62,7 @@ jobs:
           python packaging/build.py windows
         env:
           SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SwimDL-Windows
           path: dist/SwimDL-Windows.exe
@@ -78,7 +78,7 @@ jobs:
         run: python3 packaging/build.py mac
         env:
           SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SwimDL-Mac
           path: dist/SwimDL-Mac.zip
@@ -124,7 +124,7 @@ jobs:
       - name: Screenshot
         if: always()
         run: screencapture -x "$RUNNER_TEMP/swimdl-mac.png" || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mac-test-screenshot
