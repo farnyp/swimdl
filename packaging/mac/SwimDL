@@ -19,6 +19,9 @@ UV="$DATA/bin/uv"
 VENV="$DATA/venv"
 PY="$VENV/bin/python"
 REQ="$APP/requirements.txt"
+# Only ready-made packages, never compile: compiling would make macOS offer to
+# install Apple's developer tools. The one source-only library ships in $APP.
+NO_BUILD=(--only-binary ":all:" --find-links "$APP")
 
 mkdir -p "$DATA/bin" || exit 1
 chmod 700 "$DATA"   # your settings, logs and key: yours only
@@ -89,13 +92,13 @@ if [ ! -x "$PY" ] || [ "$(cat "$DATA/req-hash" 2>/dev/null)" != "$REQ_HASH" ]; t
         || fail "Couldn't download Python. Check your internet connection and open SwimDL again."
     fi
   fi
-  "$UV" pip install --python "$PY" -r "$REQ" >>"$LOG" 2>&1 \
+  "$UV" pip install --python "$PY" "${NO_BUILD[@]}" -r "$REQ" >>"$LOG" 2>&1 \
     || fail "Couldn't download SwimDL's parts. Check your internet connection and open SwimDL again."
   echo "$REQ_HASH" > "$DATA/req-hash"
   touch "$DATA/last-update"
 elif [ -z "$(find "$DATA/last-update" -mtime -1 2>/dev/null)" ]; then
   # 3. Daily refresh - YouTube changes often. If offline, carry on regardless.
-  "$UV" pip install --python "$PY" --upgrade -r "$REQ" >>"$LOG" 2>&1 && touch "$DATA/last-update"
+  "$UV" pip install --python "$PY" "${NO_BUILD[@]}" --upgrade -r "$REQ" >>"$LOG" 2>&1 && touch "$DATA/last-update"
 fi
 
 hide_progress

@@ -28,7 +28,7 @@ if [ ! -x ".venv/bin/python" ]; then
   echo "First start: setting up SwimDL. This takes a minute or two, once."
   "$PY" -m venv .venv && \
   .venv/bin/python -m pip install --disable-pip-version-check -q --upgrade pip && \
-  .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt || {
+  .venv/bin/python -m pip install --disable-pip-version-check -q --find-links packaging/wheels -r requirements.txt || {
     echo; echo "Setup failed. Check your internet connection and try again."
     echo "(To start over, delete the .venv folder next to this file.)"
     rm -rf .venv
@@ -37,7 +37,7 @@ if [ ! -x ".venv/bin/python" ]; then
 elif [ -n "$(find .venv/last-update -mtime +0 2>/dev/null)" ] || [ ! -f .venv/last-update ]; then
   # Keep the YouTube downloader fresh - YouTube changes often. At most once a day.
   echo "Checking for updates..."
-  .venv/bin/python -m pip install --disable-pip-version-check -q --upgrade -r requirements.txt
+  .venv/bin/python -m pip install --disable-pip-version-check -q --find-links packaging/wheels --upgrade -r requirements.txt
   touch .venv/last-update
 fi
 

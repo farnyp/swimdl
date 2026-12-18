@@ -23,7 +23,11 @@ VERSION = (os.environ.get("SWIMDL_VERSION") or time.strftime("%Y.%m.%d")).lstrip
 
 # SwimDL's own files, shipped inside both apps.
 APP_FILES = ["app.py", "engine.py", "device.py", "amazon_music.py", "ui.html",
-             "requirements.txt", "icon.png", "icon.ico"]
+             "requirements.txt", "icon.png", "icon.ico",
+             # Ready-made copy of the one library PyPI only has as source code, so
+             # setup never compiles anything (on a Mac that would pop up Apple's
+             # "install developer tools" offer).
+             "packaging/wheels/proxy_tools-0.1.0-py3-none-any.whl"]
 
 
 def _read(path, mode="rb"):
@@ -43,7 +47,8 @@ def build_mac():
         ("SwimDL.app/Contents/Resources/icon.icns", _read(os.path.join(ROOT, "icon.icns")), 0o644),
     ]
     for name in APP_FILES:
-        entries.append((f"SwimDL.app/Contents/Resources/app/{name}", _read(os.path.join(ROOT, name)), 0o644))
+        entries.append((f"SwimDL.app/Contents/Resources/app/{os.path.basename(name)}",
+                        _read(os.path.join(ROOT, name)), 0o644))
     stamp = time.localtime()[:6]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         dirs = set()

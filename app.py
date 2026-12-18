@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import device
 import engine
 
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 HOST = "127.0.0.1"
 PORTS = range(8642, 8652)  # first free one; 8642 unless another program has it
 PORT = PORTS[0]

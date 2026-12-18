@@ -48,3 +48,29 @@ def test_workflow_never_puts_github_values_straight_into_scripts():
     wf = _read(".github", "workflows", "build.yml")
     for block in re.findall(r"run: \|\n((?:\s{10,}.*\n)+)|run: (.*)\n", wf):
         assert "${{" not in "".join(block)
+
+
+def test_setup_never_compiles_anything():
+    # Compiling on a Mac makes macOS offer to install Apple's developer tools.
+    mac = _read("packaging", "mac", "SwimDL")
+    assert 'NO_BUILD=(--only-binary ":all:" --find-links "$APP")' in mac
+    assert mac.count('"${NO_BUILD[@]}"') == 2
+    assert mac.count("pip install") == 2
+    win = _read("packaging", "windows", "launcher.py")
+    assert 'NO_BUILD = ("--only-binary", ":all:", "--find-links", APP)' in win
+    assert win.count("*NO_BUILD") == 2 and win.count('"pip", "install"') == 2
+
+
+def test_the_source_only_library_ships_ready_made():
+    import zipfile
+    wheels = os.listdir(os.path.join(ROOT, "packaging", "wheels"))
+    assert wheels == ["proxy_tools-0.1.0-py3-none-any.whl"]          # pure Python, any OS
+    z = zipfile.ZipFile(os.path.join(ROOT, "packaging", "wheels", wheels[0]))
+    assert all(n.startswith(("proxy_tools/", "proxy_tools-0.1.0.dist-info/")) for n in z.namelist())
+    assert not any(n.endswith((".so", ".pyd", ".dylib", ".exe")) for n in z.namelist())
+    assert "packaging/wheels/" + wheels[0] in _read("packaging", "build.py")
+
+
+def test_windows_uses_the_x64_python():
+    # deno has no Windows ARM build; ARM PCs run x64 Python through emulation.
+    assert 'PY_VERSION = "cpython-3.12-windows-x86_64-none"' in _read("packaging", "windows", "launcher.py")

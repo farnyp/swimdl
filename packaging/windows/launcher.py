@@ -27,7 +27,9 @@ UV_SHA256 = {
     "x86_64": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
     "aarch64": "7f95115162af9e345304e9b4e3c7a24e0d0e1601220103b4fbffb7c1dd6adfe9",
 }
-PY_VERSION = "3.12"
+# Always the Intel/AMD (x64) build of Python: ARM PCs run it through Windows'
+# built-in emulation, and some libraries (deno) have no ARM build for Windows.
+PY_VERSION = "cpython-3.12-windows-x86_64-none"
 NO_WINDOW = 0x08000000
 DETACHED = 0x00000008
 
@@ -42,6 +44,9 @@ PY = os.path.join(VENV, "Scripts", "python.exe")
 PYW = os.path.join(VENV, "Scripts", "pythonw.exe")
 LOG = os.path.join(DATA, "setup.log")
 APP_LOG = os.path.join(DATA, "app.log")
+# Only ready-made packages, never compile anything. The one library that's
+# source-only on PyPI ships ready-made with the app (found via --find-links).
+NO_BUILD = ("--only-binary", ":all:", "--find-links", APP)
 
 ENV = dict(os.environ,
            UV_PYTHON_INSTALL_DIR=os.path.join(DATA, "python"),
@@ -144,13 +149,13 @@ def setup(needs_setup, needs_refresh, req_hash, status):
                 if not _uv("venv", "--python", PY_VERSION, VENV):
                     raise SetupError("Couldn't download Python. Check your internet connection.")
         status("Downloading SwimDL's parts (about a minute)...")
-        if not _uv("pip", "install", "--python", PY, "-r", req):
+        if not _uv("pip", "install", "--python", PY, *NO_BUILD, "-r", req):
             raise SetupError("Couldn't download SwimDL's parts. Check your internet connection.")
         _write(os.path.join(DATA, "req-hash"), req_hash)
         _write(os.path.join(DATA, "last-update"), time.ctime())
     elif needs_refresh:
         status("Checking for updates...")
-        if _uv("pip", "install", "--python", PY, "--upgrade", "-r", req):  # offline? carry on
+        if _uv("pip", "install", "--python", PY, *NO_BUILD, "--upgrade", "-r", req):  # offline? carry on
             _write(os.path.join(DATA, "last-update"), time.ctime())
 
 

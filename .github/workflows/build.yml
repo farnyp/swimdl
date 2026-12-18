@@ -42,6 +42,15 @@ jobs:
         run: python -m pyflakes app.py engine.py device.py amazon_music.py packaging tests
       - name: Tests
         run: python -m pytest -m "not network" -v
+      - name: Every library has ready-made Mac and Windows builds (nothing gets compiled)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          for plat in macosx_14_0_arm64 macosx_14_0_x86_64 win_amd64; do
+            echo "== $plat"
+            python -m pip install --dry-run --quiet --ignore-installed --only-binary=:all: \
+              --platform "$plat" --python-version 3.12 --implementation cp \
+              --target "$RUNNER_TEMP/dry-$plat" --find-links packaging/wheels -r requirements.txt
+          done
       - name: Live tests (YouTube Music / Spotify; these sites may block CI servers)
         continue-on-error: true
         run: python -m pytest -m network -v
