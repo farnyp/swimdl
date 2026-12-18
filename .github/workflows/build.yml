@@ -87,7 +87,8 @@ jobs:
           if-no-files-found: ignore
       - name: Quit
         if: always()
-        run: curl -s -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8642/api/quit || true
+        run: |
+          curl -s -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8642/api/quit || true
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
