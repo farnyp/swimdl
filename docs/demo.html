@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwimDL demo</title>
+<meta name="claude:search" content="A tap-through demo of SwimDL, a Mac and Windows app that puts music on any music player, pair of headphones or USB drive. Search for songs on YouTube Music or Spotify, tap Download, watch the progress, then copy the music onto the device. It shows a clean light app window floating on pool-blue water. Like a music downloader or MP3 sync app mock-up.">
+<style>
+:root{color-scheme:light dark;
+--pool:light-dark(#0a77b4,#062a40);--pool2:light-dark(#0d8fd0,#0a3a57);
+--win:light-dark(#f4f7fa,#111a23);--card:light-dark(#fff,#18232e);--ink:light-dark(#1d2733,#e6edf3);
+--mute:light-dark(#647282,#93a1af);--line:light-dark(#e1e7ee,#263443);--soft:light-dark(#e8f3fa,#16324a);
+--acc:light-dark(#1288c8,#3aa9e6);--accink:light-dark(#0b6fa6,#7cc8f2);
+--yt:light-dark(#c62828,#ff8a80);--ytbg:light-dark(#fdecec,#3a1c1f);--sp:light-dark(#18843f,#6fdc94);--spbg:light-dark(#e5f6eb,#173323);
+--ok:light-dark(#18843f,#6fdc94);--bad:light-dark(#c62828,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--pool);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;overflow-x:clip;
+background-image:repeating-linear-gradient(180deg,transparent 0 150px,rgb(255 255 255/.07) 150px 154px),linear-gradient(180deg,var(--pool2),var(--pool) 420px);min-height:100%}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+header.top{max-width:1040px;margin:0 auto;padding:28px max(16px,4vw) 18px;color:#fff;display:flex;gap:14px;align-items:center}
+header.top svg{width:56px;height:56px;flex:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.25))}
+header.top h1{font-size:clamp(32px,7vw,44px);line-height:1.05;margin:0;letter-spacing:-.01em}
+header.top p{margin:4px 0 0;opacity:.9;font-size:16px}
+
+.win{max-width:1040px;margin:0 auto;background:var(--win);border-radius:14px;box-shadow:0 24px 60px rgb(0 20 40/.4);overflow:hidden;margin-inline:max(10px,min(4vw,calc((100vw - 1040px)/2)))}
+.bar{height:34px;display:flex;align-items:center;justify-content:center;position:relative;font-size:13px;font-weight:600;color:var(--mute);border-bottom:1px solid var(--line);background:var(--card)}
+.bar i{position:absolute;top:11px;width:12px;height:12px;border-radius:50%}
+.bar i:nth-child(1){left:12px;background:#ff5f57}.bar i:nth-child(2){left:30px;background:#febc2e}.bar i:nth-child(3){left:48px;background:#28c840}
+
+.apphead{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{width:36px;height:36px}
+.brand b{display:block;font-size:17px;line-height:1.1}.brand small{color:var(--mute);font-size:13px}
+.chip{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:13px;color:var(--mute);background:none;min-height:36px}
+.chip::before{content:"";width:8px;height:8px;border-radius:50%;background:#9aa6b2}
+.chip.on{color:var(--ok);border-color:currentColor}.chip.on::before{background:var(--ok)}
+.gear{width:40px;height:40px;border:0;background:none;border-radius:10px;display:grid;place-items:center;color:var(--mute)}
+.gear svg{width:22px;height:22px}
+nav.tabs{display:flex;gap:6px;width:100%;order:3}
+nav.tabs button{flex:1;border:0;background:none;border-radius:10px;padding:9px 10px;font-weight:600;color:var(--mute);min-height:44px;position:relative}
+nav.tabs button.on{background:var(--soft);color:var(--accink)}
+nav.tabs .n{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:10px;background:var(--acc);color:#fff;font-size:12px;margin-left:6px;padding:0 5px}
+nav.tabs .long{display:none}
+@media(min-width:880px){nav.tabs .long{display:inline}nav.tabs{width:auto;order:0;margin-right:auto}nav.tabs button{flex:none;padding-inline:16px}nav.tabs [data-t=dl]{display:none}.brand{margin-right:10px}}
+
+main{display:grid;gap:16px;padding:16px;min-height:520px;align-items:start}
+@media(min-width:880px){main.split{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}}
+.view{display:none}.view.on{display:block}
+
+form.search{display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 6px 6px 14px;box-shadow:0 1px 2px rgb(0 0 0/.04)}
+form.search input{flex:1;border:0;background:none;font-size:16px;outline:none;padding:8px 0}
+.btn{border:0;border-radius:10px;background:var(--acc);color:#fff;font-weight:600;padding:10px 18px;min-height:44px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.ghost{background:var(--soft);color:var(--accink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 6px}
+.pill{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:7px 14px;font-size:14px;min-height:38px}
+.pill.on{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.pill:disabled{opacity:.4;cursor:default}
+.seg{display:flex;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin-left:auto;background:var(--card)}
+.seg button{border:0;background:none;padding:7px 12px;font-size:14px;min-height:38px;display:flex;align-items:center;gap:6px;color:var(--mute)}
+.seg button::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--yt)}
+.seg button+button::before{background:var(--sp)}
+.seg button.on{background:var(--soft);color:var(--accink);font-weight:600}
+.hint{color:var(--mute);font-size:13px;margin:4px 2px 10px}
+.try{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+.try button{border:1px dashed var(--line);background:none;border-radius:8px;padding:5px 10px;font-size:13px;color:var(--accink);min-height:34px}
+
+.list{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.art{width:48px;height:48px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;font-weight:700;font-size:15px;text-shadow:0 1px 2px rgb(0 0 0/.3)}
+.meta{flex:1}
+.meta b{display:block;font-weight:600;font-size:15px;line-height:1.3}
+.meta span{color:var(--mute);font-size:13px}
+.src{font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.src.yt{color:var(--yt);background:var(--ytbg)}.src.sp{color:var(--sp);background:var(--spbg)}
+.item .btn{padding:8px 14px;min-height:40px;font-size:14px}
+.item .btn.got{background:var(--soft);color:var(--ok)}
+@media(max-width:520px){.item{flex-wrap:wrap}.item .meta{flex-basis:calc(100% - 60px)}.item .src{margin-left:60px}.item .btn{margin-left:auto}}
+.empty{padding:22px 16px;color:var(--mute);text-align:center}
+
+.panel h2{font-size:17px;margin:0;display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
+.panel h2 button{border:0;background:none;color:var(--accink);font-size:14px;font-weight:500;min-height:36px}
+.job{padding:12px 16px;border-top:1px solid var(--line)}
+.job:first-of-type{border-top:0}
+.job .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.job .t b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog{height:6px;border-radius:3px;background:var(--line);margin:10px 0 6px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--acc);border-radius:3px;transition:width .25s}
+.job.done .prog i{background:var(--ok)}
+.job .s{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.job .s em{font-style:normal;font-weight:600;color:var(--accink)}
+.job.done .s em{color:var(--ok)}
+.job .s button{border:0;background:none;color:var(--accink);font-size:13px;padding:0;min-height:28px}
+.job .note{font-size:13px;color:var(--mute);margin-top:2px}
+.tracks{list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.tracks li{display:flex;gap:8px;padding:5px 0;border-top:1px dashed var(--line)}
+.tracks li span{flex:1}.tracks li small{color:var(--mute)}
+.tracks .k{width:16px;text-align:center;color:var(--mute)}.tracks .ok{color:var(--ok)}
+
+.device{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:14px}
+.device svg{width:96px;height:64px;flex:none}
+.device .meta b{font-size:17px}
+.device .acts{display:flex;gap:8px;flex-wrap:wrap}
+.cap{height:8px;border-radius:4px;background:var(--line);margin-top:8px;overflow:hidden}.cap i{display:block;height:100%;background:var(--acc)}
+.check{width:22px;height:22px;accent-color:var(--acc);flex:none}
+.tag{font-size:12px;font-weight:600;color:var(--ok);white-space:nowrap}
+.libhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 2px 8px;font-size:14px;color:var(--mute);flex-wrap:wrap}
+
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,30px);opacity:0;background:#1d2733;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;transition:.25s;pointer-events:none;max-width:calc(100% - 32px);box-shadow:0 8px 24px rgb(0 0 0/.3)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+dialog{border:0;border-radius:16px;padding:0;width:min(460px,calc(100% - 24px));background:var(--card);color:var(--ink);box-shadow:0 30px 80px rgb(0 0 0/.4)}
+dialog::backdrop{background:rgb(0 20 40/.45)}
+dialog h3{margin:0;padding:16px 18px;border-bottom:1px solid var(--line);font-size:18px}
+dialog .f{padding:12px 18px;display:grid;gap:4px}
+dialog label{font-weight:600;font-size:14px}
+dialog .f small{color:var(--mute);font-size:13px}
+dialog select,dialog input[type=text]{border:1px solid var(--line);border-radius:10px;padding:9px 10px;background:var(--win);font-size:16px;min-height:44px}
+dialog .sw{display:flex;align-items:center;gap:10px}
+dialog footer{padding:12px 18px 16px;display:flex;justify-content:flex-end}
+
+.demo{max-width:1040px;margin:10px auto 0;padding:0 max(16px,4vw);color:#fff;opacity:.85;font-size:13px}
+section.get{max-width:1040px;margin:0 auto;padding:36px max(16px,4vw) 48px;color:#fff;display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+section.get h2{font-size:clamp(26px,5vw,34px);line-height:1.1;margin:0 0 10px}
+section.get p{margin:0 0 14px;opacity:.92}
+.dl{display:flex;gap:10px;flex-wrap:wrap}
+.dl a{background:#fff;color:#0a5f90;text-decoration:none;font-weight:700;border-radius:12px;padding:12px 18px;min-height:48px;display:flex;align-items:center}
+.dl a+a{background:rgb(255 255 255/.16);color:#fff}
+ol.steps{margin:0;padding:0;list-style:none;display:grid;gap:10px;counter-reset:s}
+ol.steps li{background:rgb(255 255 255/.12);border-radius:12px;padding:12px 14px 12px 48px;position:relative;counter-increment:s}
+ol.steps li::before{content:counter(s);position:absolute;left:14px;top:12px;width:24px;height:24px;border-radius:50%;background:#fff;color:#0a5f90;font-weight:700;display:grid;place-items:center;font-size:14px}
+ol.steps b{display:block}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="ig" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46b8f0"/><stop offset="1" stop-color="#1270b6"/></linearGradient>
+<symbol id="icon" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="url(#ig)"/><path d="M27 12.5l16-3.5v6.5l-12 2.6V37a6.5 5.3 -20 1 1-4-4.9z" fill="#fff"/><path d="M10 47.5c3.7-3 7.3-3 11 0s7.3 3 11 0 7.3-3 11 0 7.3 3 11 0" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M10 55c3.7-3 7.3-3 11 0s7.3 3 11 0 7.3-3 11 0 7.3 3 11 0" stroke="#fff" stroke-opacity=".55" stroke-width="3.2" fill="none" stroke-linecap="round"/></symbol>
+</defs></svg>
+
+<header class="top">
+  <svg aria-hidden="true"><use href="#icon"/></svg>
+  <div><h1>SwimDL</h1><p>Music for any player, headphones or USB drive, on Mac or Windows. Tap around.</p></div>
+</header>
+
+<div class="win" role="application" aria-label="SwimDL app demo">
+  <div class="bar"><i></i><i></i><i></i>SwimDL</div>
+  <div class="apphead">
+    <div class="brand"><svg aria-hidden="true"><use href="#icon"/></svg><div><b>SwimDL</b><small>Music for any player or USB drive</small></div></div>
+    <nav class="tabs" id="tabs">
+      <button data-t="find">Find music</button>
+      <button data-t="dl">Downloads</button>
+      <button data-t="lib">Library<span class="long"> &amp; devices</span></button>
+    </nav>
+    <button class="chip" id="devchip">No device plugged in</button>
+    <button class="gear" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+
+  <main id="main">
+    <section class="view" id="vfind">
+      <form class="search" id="sform">
+        <input id="q" type="search" autocomplete="off" placeholder="Search a song, artist or album, or paste a link" aria-label="Search or paste a link">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <div class="row">
+        <div id="kinds" style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="pill" data-k="songs">Songs</button><button class="pill" data-k="videos">Videos</button><button class="pill" data-k="albums">Albums</button><button class="pill" data-k="playlists">Playlists</button>
+        </div>
+        <div class="seg" id="srcs" role="group" aria-label="Search on"><button data-s="yt">YouTube Music</button><button data-s="sp">Spotify</button></div>
+      </div>
+      <p class="hint" id="hint"></p>
+      <div class="list" id="res"></div>
+      <div class="try" id="try">
+        <button data-q="dua lipa">dua lipa</button><button data-q="choosin texas">choosin texas</button><button data-q="taylor swift">taylor swift</button><button data-q="workout">workout</button>
+        <button data-q="https://open.spotify.com/playlist/4kQovkgBZTd8h2HCM3fF31">Paste a Spotify playlist link</button>
+        <button data-q="https://youtu.be/oJL-lCzEXgI">Paste a YouTube link</button>
+      </div>
+    </section>
+
+    <section class="view panel" id="vdl">
+      <div class="list"><h2>Downloads <button id="clear">Clear finished</button></h2><div id="jobs"></div></div>
+    </section>
+
+    <section class="view" id="vlib">
+      <div class="device" id="device"></div>
+      <div class="libhead"><span id="libsum"></span><span style="display:flex;gap:8px"><button class="btn ghost" id="selall">Select all</button><button class="btn" id="copy">Copy to device</button></span></div>
+      <div class="list" id="lib"></div>
+    </section>
+  </main>
+</div>
+<p class="demo">Demo only: the songs are a small built-in sample and nothing is really downloaded. The real app searches all of YouTube Music and Spotify.</p>
+
+<section class="get">
+  <div>
+    <h2>Get SwimDL</h2>
+    <p>Free. No account, nothing else to install. The first start takes a minute or two while it sets itself up.</p>
+    <div class="dl">
+      <a href="https://github.com/farnyp/swimdl/releases/latest/download/SwimDL-Mac.zip">Download for Mac</a>
+      <a href="https://github.com/farnyp/swimdl/releases/latest/download/SwimDL-Windows.exe">Windows</a>
+    </div>
+  </div>
+  <ol class="steps">
+    <li><b>Unzip and drag to Applications</b>Double-click SwimDL-Mac.zip, then drag SwimDL into Applications.</li>
+    <li><b>Allow it once</b>macOS blocks it the first time. Click Done, then System Settings → Privacy &amp; Security → Open Anyway.</li>
+    <li><b>Find, download, copy</b>Plug in your player or USB drive and copy from Library &amp; devices.</li>
+  </ol>
+</section>
+
+<dialog id="settings">
+  <h3>Settings</h3>
+  <div class="f"><label for="outdir">Save music to</label><input type="text" id="outdir" value="~/Music/SwimDL" readonly></div>
+  <div class="f"><label for="bitrate">MP3 quality</label><select id="bitrate"><option value="128">128 kbps (smallest)</option><option value="192">192 kbps (recommended)</option><option value="256">256 kbps</option><option value="320">320 kbps (largest)</option></select><small id="fits"></small></div>
+  <div class="f"><div class="sw"><input type="checkbox" class="check" id="norm"><label for="norm">Even out volume</label></div><small>Makes every track about equally loud.</small></div>
+  <div class="f"><label for="cookies">Use my browser's YouTube sign-in</label><select id="cookies"><option>Off</option><option>Firefox</option><option>Chrome</option><option>Edge</option><option>Safari</option><option>Brave</option></select><small>Only needed for songs YouTube age-restricts.</small></div>
+  <footer><button class="btn" id="sdone">Done</button></footer>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm = s => s.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9 ]/g, ' ');
+
+// Sample catalogue (song, artist, album, length).
+const SONGS = [
+  ['Training Season','Dua Lipa','Radical Optimism','3:30'],['Levitating','Dua Lipa','Future Nostalgia','3:24'],
+  ['Houdini','Dua Lipa','Radical Optimism','3:06'],['Love Again','Dua Lipa','Future Nostalgia','4:19'],
+  ['Dance The Night','Dua Lipa','Barbie The Album','2:57'],["Don't Start Now",'Dua Lipa','Future Nostalgia','3:03'],
+  ['New Rules','Dua Lipa','Dua Lipa','3:29'],['IDGAF','Dua Lipa','Dua Lipa','3:38'],
+  ["Choosin' Texas",'Ella Langley','Choosin\' Texas','3:24'],['you look like you love me','Ella Langley, Riley Green','hungover','3:01'],
+  ['Cruel Summer','Taylor Swift','Lover','2:58'],['Anti-Hero','Taylor Swift','Midnights','3:20'],['Shake It Off','Taylor Swift','1989','3:39'],
+  ['Hungry Like the Wolf','Duran Duran','Rio','3:41'],['Eye of the Tiger','Survivor','Eye of the Tiger','4:04'],
+  ['Mr. Brightside','The Killers','Hot Fuss','3:42'],['Blinding Lights','The Weeknd','After Hours','3:20'],
+  ['Espresso','Sabrina Carpenter',"Short n' Sweet",'2:55'],['Good Luck, Babe!','Chappell Roan','Good Luck, Babe!','3:38'],
+  ['Uptown Funk','Mark Ronson, Bruno Mars','Uptown Special','4:30']
+];
+const ALBUMS = [
+  {t:'Radical Optimism',a:'Dua Lipa',y:2024,tr:['End of an Era','Houdini','Training Season','These Walls','Whatcha Doing','French Exit','Illusion','Falling Forever','Anything for Love','Maria','Happy for You']},
+  {t:'Future Nostalgia',a:'Dua Lipa',y:2020,tr:['Future Nostalgia',"Don't Start Now",'Cool','Physical','Levitating','Pretty Please','Hallucinate','Love Again','Break My Heart','Good in Bed','Boys Will Be Boys']},
+  {t:'Midnights',a:'Taylor Swift',y:2022,tr:['Lavender Haze','Maroon','Anti-Hero','Snow on the Beach',"You're on Your Own, Kid",'Midnight Rain','Question...?','Vigilante Shit','Bejeweled','Labyrinth','Karma','Sweet Nothing','Mastermind']},
+  {t:'Rio',a:'Duran Duran',y:1982,tr:['Rio','My Own Way','Lonely in Your Nightmare','Hungry Like the Wolf','Hold Back the Rain','New Religion','Last Chance on the Stairway','Save a Prayer','The Chauffeur']}
+];
+const pick = (...ix) => ix.map(i => SONGS[i][0] + '|' + SONGS[i][1]);
+const LISTS = [
+  {t:'Workout Mix',a:'Spotify playlist',s:'sp',tr:pick(14,15,16,0,17,18,19,1,10,13,5,2)},
+  {t:'Pool Party Hits',a:'YouTube Music playlist',s:'yt',tr:pick(17,18,16,19,10,4,1,12)},
+  {t:'Dua Lipa: This Is',a:'YouTube Music playlist',s:'yt',tr:pick(0,1,2,3,4,5,6,7)}
+];
+
+const COLORS = [['#ff7a59','#c2185b'],['#42a5f5','#3949ab'],['#26c6da','#00796b'],['#ab47bc','#5e35b1'],['#ffca28','#ef6c00'],['#66bb6a','#2e7d32'],['#ec407a','#ad1457'],['#8d6e63','#4e342e']];
+const art = (t, a) => { let h = 0; for (const c of t + a) h = (h * 31 + c.charCodeAt(0)) >>> 0; const [x, y] = COLORS[h % COLORS.length];
+  const ini = t.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  return `<div class="art" style="background:linear-gradient(135deg,${x},${y})" aria-hidden="true">${esc(ini)}</div>`; };
+const badge = s => s === 'sp' ? '<span class="src sp">Spotify</span>' : s === 'yv' ? '<span class="src yt">YouTube</span>' : '<span class="src yt">YT Music</span>';
+const BADGE_NAME = {sp:'Spotify', yt:'YT Music', yv:'YouTube'};
+
+// State (kept across reloads of this page by the viewer).
+const fresh = () => ({
+  tab:'find', q:'dua lipa', kind:'songs', src:'yt', open:{}, nextId:4,
+  jobs:[
+    {id:3,title:'Hungry Like the Wolf',src:'yv',list:false,status:'run',tracks:[{t:'Hungry Like the Wolf',a:'Duran Duran',p:62,st:'dl'}]},
+    {id:2,title:'Future Nostalgia',src:'yt',list:true,status:'done',tracks:ALBUMS[1].tr.map(t => ({t,a:'Dua Lipa',p:100,st:'done'}))},
+  ],
+  lib:[
+    {name:'Future Nostalgia',n:11,folder:true,on:false,sel:true},
+    {name:"Ella Langley - Choosin' Texas",n:1,folder:false,on:false,sel:true},
+    {name:'Survivor - Eye of the Tiger',n:1,folder:false,on:false,sel:false}
+  ],
+  dev:'none', used:0, copy:null, set:{bitrate:'192',norm:true,cookies:'Off'}
+});
+let S = fresh();
+const MB = n => n * (+S.set.bitrate) * 3.5 * 60 / 8 / 1000; // about 3.5 minutes a song
+const CAP = 29.1, DEV = 'MUSIC PLAYER';
+
+function results() {
+  const q = norm(S.q).split(' ').filter(Boolean);
+  if (!q.length) return [];
+  const hit = s => q.every(w => norm(s).includes(w));
+  if (S.src === 'sp' || S.kind === 'songs') return SONGS.filter(s => hit(s.join(' '))).map(s => ({t:s[0],sub:`${s[1]} · ${s[2]} · ${s[3]}`,a:s[1],src:S.src,type:'song'}));
+  if (S.kind === 'videos') return SONGS.filter(s => hit(s.join(' '))).map(s => ({t:`${s[0]} (Official Video)`,sub:`${s[1]} · ${s[3]}`,a:s[1],src:'yv',type:'song',clean:s[0]}));
+  if (S.kind === 'albums') return ALBUMS.filter(x => hit(x.t + ' ' + x.a + ' ' + x.tr.join(' '))).map(x => ({t:x.t,sub:`Album · ${x.a} · ${x.y} · ${x.tr.length} songs`,a:x.a,src:'yt',type:'album'}));
+  return LISTS.filter(x => x.s === 'yt' && hit(x.t + ' ' + x.a + ' ' + x.tr.join(' ') + ' workout running gym party')).map(x => ({t:x.t,sub:`${x.a} · ${x.tr.length} songs`,a:x.a,src:'yt',type:'list'}));
+}
+const have = t => S.jobs.some(j => j.title === t);
+
+function renderFind() {
+  $('#q').value = S.q;
+  document.querySelectorAll('#kinds button').forEach(b => { b.classList.toggle('on', b.dataset.k === S.kind && (S.src === 'yt' || b.dataset.k === 'songs')); b.disabled = S.src === 'sp' && b.dataset.k !== 'songs'; });
+  document.querySelectorAll('#srcs button').forEach(b => b.classList.toggle('on', b.dataset.s === S.src));
+  $('#hint').textContent = S.src === 'sp' ? 'Spotify search finds songs. For Spotify albums and playlists, paste the link.'
+    : {songs:'Songs are the cleanest audio: no video intros or talking.',videos:'Music videos, live versions and covers.',albums:'Whole albums, downloaded into their own folder.',playlists:'Playlists, downloaded in order.'}[S.kind];
+  const r = results();
+  $('#res').innerHTML = r.length ? r.map((x, i) => `<div class="item">${art(x.clean || x.t, x.a)}<div class="meta"><b>${esc(x.t)}</b><span>${esc(x.sub)}</span></div>${badge(x.src)}<button class="btn${have(x.t) ? ' got' : ''}" data-i="${i}">${have(x.t) ? 'Added' : 'Download'}</button></div>`).join('')
+    : `<div class="empty">${S.q.trim() ? 'Nothing in this demo\'s sample for that. Try one of these:' : 'Search for a song, or try one of these:'}</div>`;
+  $('#res').onclick = e => { const b = e.target.closest('button[data-i]'); if (b && !have(r[b.dataset.i].t)) queue(r[b.dataset.i]); };
+}
+
+function queue(x) {
+  let tracks, list = true, title = x.t, src = x.src;
+  if (x.type === 'album') tracks = ALBUMS.find(a => a.t === x.t).tr.map(t => ({t,a:x.a}));
+  else if (x.type === 'list') tracks = LISTS.find(l => l.t === x.t).tr.map(s => { const [t, a] = s.split('|'); return {t,a}; });
+  else { list = false; tracks = [{t:x.clean || x.t,a:x.a}]; }
+  S.jobs.unshift({id:S.nextId++,title,src,list,status:x.type === 'link' ? 'read' : 'run',wait:x.type === 'link' ? 5 : 0,tracks:tracks.map(t => ({...t,p:0,st:'wait'}))});
+  toast(`Added "${title}" to Downloads`);
+  render();
+}
+
+function pasted(url) {
+  if (/spotify\.com|spotify:/.test(url)) { const l = LISTS[0]; S.jobs.unshift({id:S.nextId++,title:'Reading Spotify link…',real:l.t,src:'sp',list:true,status:'read',wait:6,tracks:l.tr.map(s => { const [t, a] = s.split('|'); return {t,a,p:0,st:'wait'}; })}); }
+  else S.jobs.unshift({id:S.nextId++,title:'Reading link…',real:'Hungry Like the Wolf',src:'yv',list:false,status:'read',wait:4,tracks:[{t:'Hungry Like the Wolf',a:'Duran Duran',p:0,st:'wait'}]});
+  S.q = ''; toast('Link added to Downloads'); render();
+}
+
+function renderJobs() {
+  const active = S.jobs.filter(j => j.status !== 'done').length;
+  $('#tabs [data-t=dl]').innerHTML = 'Downloads' + (active ? `<span class="n">${active}</span>` : '');
+  $('#jobs').innerHTML = S.jobs.length ? S.jobs.map(j => {
+    const done = j.tracks.filter(t => t.st === 'done').length, n = j.tracks.length;
+    const pct = j.status === 'read' ? 4 : Math.round(j.tracks.reduce((s, t) => s + t.p, 0) / n);
+    const cur = j.tracks.find(t => t.st === 'dl' || t.st === 'conv');
+    const state = j.status === 'read' ? 'Reading track list…' : j.status === 'done' ? 'Done' : cur && cur.st === 'conv' ? 'Converting' : 'Downloading';
+    const single = !j.list && j.status !== 'read' ? `<div class="note">${j.status === 'done' ? `from ${BADGE_NAME[j.src === 'sp' ? 'yt' : j.src]}: ${esc(j.tracks[0].a)} - ${esc(j.tracks[0].t)}` : cur && cur.st === 'conv' ? 'converting to MP3 + levelling volume' : ''}</div>` : '';
+    const list = j.list && S.open[j.id] ? `<ul class="tracks">${j.tracks.map(t => `<li><span class="k ${t.st === 'done' ? 'ok' : ''}">${t.st === 'done' ? '✓' : t.st === 'wait' ? '·' : '↓'}</span><span>${esc(t.t)}<br><small>${t.st === 'done' ? `from YT Music: ${esc(t.a)} - ${esc(t.t)}` : t.st === 'wait' ? 'waiting' : t.st === 'conv' ? 'converting to MP3' : 'downloading ' + Math.round(t.p) + '%'}</small></span></li>`).join('')}</ul>` : '';
+    return `<div class="job ${j.status === 'done' ? 'done' : ''}"><div class="t">${badge(j.src)}<b>${esc(j.title)}</b></div><div class="prog"><i style="width:${pct}%"></i></div>
+      <div class="s"><span><em>${state}</em> ${j.list && j.status !== 'read' ? `${done} of ${n}` : ''}</span>${j.list && j.status !== 'read' ? `<button data-o="${j.id}">${S.open[j.id] ? 'Hide tracks' : 'Tracks'}</button>` : ''}</div>${single}${list}</div>`;
+  }).join('') : '<div class="empty">Nothing yet. Find a song and tap Download.</div>';
+}
+
+function renderLib() {
+  const d = $('#device'), on = S.dev === 'on' || S.dev === 'copying', free = Math.max(0, CAP - S.used);
+  const pic = `<svg viewBox="0 0 96 64" aria-hidden="true"><rect x="30" y="4" width="36" height="56" rx="7" fill="var(--acc)"/><rect x="35" y="10" width="26" height="17" rx="3" fill="#fff" opacity=".9"/><circle cx="48" cy="44" r="10" fill="none" stroke="#fff" stroke-width="3"/><circle cx="48" cy="44" r="3" fill="#fff"/></svg>`;
+  const chip = $('#devchip');
+  chip.classList.toggle('on', on);
+  chip.textContent = on ? `${DEV} · ${free.toFixed(1)} GB free` : S.dev === 'ejected' ? `${DEV} ejected` : 'No device plugged in';
+  if (!on) d.innerHTML = `${pic}<div class="meta"><b>${S.dev === 'ejected' ? 'Safe to unplug' : 'Plug in your music player'}</b><span>${S.dev === 'ejected' ? 'Your music is on it. Unplug it and go.' : 'Connect a music player, headphones, USB stick or SD card. Anything that shows up as a drive works.'}</span></div><div class="acts"><button class="btn" id="plug">${S.dev === 'ejected' ? 'Plug it in again' : 'Pretend to plug it in'}</button></div>`;
+  else d.innerHTML = `${pic}<div class="meta"><b>${DEV}</b><span>${free.toFixed(1)} GB free of ${CAP} GB · ${((k) => k + (k === 1 ? ' song' : ' songs'))(S.lib.filter(x => x.on).reduce((s, x) => s + x.n, 0))} on it</span>${S.copy ? `<div class="cap"><i style="width:${S.copy.p}%"></i></div><span>Copying ${esc(S.copy.name)}…</span>` : `<div class="cap"><i style="width:${S.used / CAP * 100}%"></i></div>`}</div><div class="acts"><button class="btn ghost" id="eject" ${S.copy ? 'disabled' : ''}>Eject</button></div>`;
+  const sel = S.lib.filter(x => x.sel && !x.on);
+  $('#libsum').textContent = `${S.lib.reduce((s, x) => s + x.n, 0)} songs in Music → SwimDL · ${sel.length ? sel.reduce((s, x) => s + x.n, 0) + ' selected' : 'none selected'}`;
+  $('#copy').disabled = !on || !sel.length || !!S.copy;
+  $('#copy').textContent = on ? `Copy to ${DEV}` : 'Plug in to copy';
+  $('#lib').innerHTML = S.lib.map((x, i) => `<label class="item">${x.on ? '<span class="check" aria-hidden="true"></span>' : `<input type="checkbox" class="check" data-l="${i}" ${x.sel ? 'checked' : ''}>`}${art(x.name.split(' - ').pop(), x.name)}<div class="meta"><b>${esc(x.name)}</b><span>${x.folder ? 'Folder · ' : ''}${x.n} song${x.n > 1 ? 's' : ''} · ${MB(x.n).toFixed(0)} MB</span></div>${x.on ? '<span class="tag">✓ On device</span>' : ''}</label>`).join('');
+}
+
+function render() {
+  const wide = matchMedia('(min-width:880px)').matches;
+  if (wide && S.tab === 'dl') S.tab = 'find';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tab));
+  $('#vfind').classList.toggle('on', S.tab === 'find');
+  $('#vdl').classList.toggle('on', S.tab === 'dl' || (wide && S.tab === 'find'));
+  $('#vlib').classList.toggle('on', S.tab === 'lib');
+  $('#main').classList.toggle('split', wide && S.tab === 'find');
+  renderFind(); renderJobs(); renderLib();
+}
+
+let tt;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2200); }
+
+// Simulated downloads and copying.
+function tick() {
+  let changed = false;
+  for (const j of S.jobs) {
+    if (j.status === 'read') { if (--j.wait <= 0) { j.status = 'run'; j.title = j.real; } changed = true; continue; }
+    if (j.status !== 'run') continue;
+    let busy = j.tracks.filter(t => t.st === 'dl' || t.st === 'conv').length;
+    for (const t of j.tracks) if (t.st === 'wait' && busy < 3) { t.st = 'dl'; busy++; }
+    for (const t of j.tracks) if (t.st === 'dl' || t.st === 'conv') { t.p = Math.min(100, t.p + 6 + Math.random() * 9); t.st = t.p >= 100 ? 'done' : t.p > 72 ? 'conv' : 'dl'; }
+    if (j.tracks.every(t => t.st === 'done')) {
+      j.status = 'done';
+      const name = j.list ? j.title : `${j.tracks[0].a} - ${j.tracks[0].t}`;
+      if (!S.lib.some(x => x.name === name)) S.lib.unshift({name,n:j.tracks.length,folder:j.list,on:false,sel:true});
+      toast(`Downloaded "${j.title}"`);
+    }
+    changed = true;
+  }
+  if (S.copy) {
+    S.copy.p = Math.min(100, S.copy.p + 9);
+    if (S.copy.p >= 100) {
+      const x = S.lib.find(l => l.name === S.copy.name); if (x) { x.on = true; S.used += MB(x.n) / 1000; }
+      const next = S.lib.find(l => l.sel && !l.on);
+      S.copy = next ? {name:next.name,p:0} : null;
+      if (!S.copy) { S.dev = 'on'; toast('Copied. Eject before unplugging.'); }
+    }
+    changed = true;
+  }
+  if (changed) { const y = scrollY; renderJobs(); renderLib(); if (S.tab === 'find') renderFind(); scrollTo(0, y); }
+}
+
+// Events.
+$('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) { S.tab = b.dataset.t; render(); } };
+$('#sform').onsubmit = e => { e.preventDefault(); const v = $('#q').value.trim(); if (/^(https?:|spotify:)/i.test(v)) return pasted(v); S.q = v; renderFind(); };
+$('#q').oninput = e => { S.q = e.target.value; if (!/^(https?:|spotify:)/i.test(S.q)) renderFind(); };
+$('#kinds').onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { S.kind = b.dataset.k; renderFind(); } };
+$('#srcs').onclick = e => { const b = e.target.closest('button'); if (b) { S.src = b.dataset.s; if (S.src === 'sp') S.kind = 'songs'; renderFind(); } };
+$('#try').onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.q; if (/^https?:/.test(v)) { pasted(v); if (!matchMedia('(min-width:880px)').matches) { S.tab = 'dl'; render(); } } else { S.q = v; if (v === 'workout') { S.kind = 'playlists'; S.src = 'yt'; } else if (S.kind === 'playlists') S.kind = 'songs'; renderFind(); } };
+$('#jobs').onclick = e => { const b = e.target.closest('button[data-o]'); if (b) { S.open[b.dataset.o] = !S.open[b.dataset.o]; renderJobs(); } };
+$('#clear').onclick = () => { S.jobs = S.jobs.filter(j => j.status !== 'done'); render(); };
+$('#devchip').onclick = () => { S.tab = 'lib'; render(); };
+$('#device').onclick = e => {
+  if (e.target.id === 'plug') { S.dev = 'on'; toast(`${DEV} plugged in`); renderLib(); }
+  if (e.target.id === 'eject') { S.dev = 'ejected'; toast('Ejected. Safe to unplug.'); renderLib(); }
+};
+$('#lib').onchange = e => { const i = e.target.dataset.l; if (i != null) { S.lib[i].sel = e.target.checked; renderLib(); } };
+$('#selall').onclick = () => { const all = S.lib.filter(x => !x.on).every(x => x.sel); S.lib.forEach(x => { if (!x.on) x.sel = !all; }); renderLib(); };
+$('#copy').onclick = () => { const x = S.lib.find(l => l.sel && !l.on); if (x) { S.copy = {name:x.name,p:0}; S.dev = 'copying'; renderLib(); } };
+const fits = () => { $('#fits').textContent = `1 GB holds about ${Math.round(1000 / MB(1) / 10) * 10} songs.`; };
+$('#gear').onclick = () => { $('#bitrate').value = S.set.bitrate; $('#norm').checked = S.set.norm; $('#cookies').value = S.set.cookies; fits(); $('#settings').showModal(); };
+$('#bitrate').onchange = e => { S.set.bitrate = e.target.value; fits(); renderLib(); };
+$('#norm').onchange = e => { S.set.norm = e.target.checked; };
+$('#cookies').onchange = e => { S.set.cookies = e.target.value; };
+$('#sdone').onclick = () => $('#settings').close();
+const mq = matchMedia('(min-width:880px)'); mq.onchange = render;
+
+const start = d => { if (d && d.jobs) S = Object.assign(fresh(), d); render(); setInterval(tick, 400); };
+window.claude?.hot?.snapshot?.(() => S);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>

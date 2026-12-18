@@ -27,6 +27,7 @@ export UV_CACHE_DIR="$DATA/cache"
 export UV_PYTHON_PREFERENCE="only-managed"
 export UV_NO_CONFIG=1
 export PYTHONDONTWRITEBYTECODE=1   # never write into the app bundle
+export SWIMDL_LOG="$DATA/app.log"
 
 DIALOG=""
 show_progress() {
@@ -85,5 +86,6 @@ fi
 
 hide_progress
 cd "$APP" || fail "SwimDL's files are missing. Download SwimDL again."
+[ -f "$SWIMDL_LOG" ] && [ "$(wc -c < "$SWIMDL_LOG")" -gt 1000000 ] && rm -f "$SWIMDL_LOG"
 # exec keeps this process (and so the Dock icon) as SwimDL.
 exec "$PY" "$APP/app.py" --window >>"$LOG" 2>&1

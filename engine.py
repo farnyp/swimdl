@@ -1,4 +1,4 @@
-"""SwimDL engine - find music and turn it into MP3s for the Shokz OpenSwim Pro.
+"""SwimDL engine - find music and turn it into MP3s that any player can play.
 
   * search()        YouTube Music search (songs / videos / albums / playlists)
   * resolve()       turn a link into a track list
@@ -117,11 +117,21 @@ class _SilentLogger:
 # Small helpers
 # --------------------------------------------------------------------------
 
-def sanitize(name, limit=110):
-    """Make a string safe as a file name on Windows, macOS and the FAT32 device."""
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name or "")
+_RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
+
+
+def sanitize(name, limit=100):
+    """Make a string safe as a file name on Windows, macOS, Linux and FAT32/exFAT devices.
+
+    Short enough that folder + file stay well inside Windows' 260-character path limit.
+    """
+    name = re.sub(r"[\t\r\n]", " ", name or "")
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
-    return name[:limit].strip(" .") or "untitled"
+    name = name[:limit].strip(" .")
+    if _RESERVED.match(name):
+        name = "_" + name
+    return name or "untitled"
 
 
 _JUNK = re.compile(
@@ -573,7 +583,7 @@ def _write_tags(path, tags):
                 audio[key] = str(tags[key])
         audio.save()
     except Exception:
-        pass  # tags are a nicety; the OpenSwim plays files fine without them
+        pass  # tags are a nicety; players play the files fine without them
 
 
 # --------------------------------------------------------------------------
@@ -583,9 +593,9 @@ def _write_tags(path, tags):
 def _cli():
     import argparse
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="Download music as MP3s for the Shokz OpenSwim Pro")
+    ap = argparse.ArgumentParser(description="Download music as MP3s for any music player")
     ap.add_argument("urls", nargs="+")
-    ap.add_argument("--to", default=os.path.join(os.path.expanduser("~"), "Music", "OpenSwim"))
+    ap.add_argument("--to", default=os.path.join(os.path.expanduser("~"), "Music", "SwimDL"))
     ap.add_argument("--bitrate", default="192k", choices=BITRATES)
     ap.add_argument("--normalize", action="store_true", help="even out volume between tracks")
     args = ap.parse_args()

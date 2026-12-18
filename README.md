@@ -1,19 +1,23 @@
 # SwimDL
 
-**Get music onto your Shokz OpenSwim Pro, on Mac or Windows.**
+**Get music onto any music player, headphones or USB drive, on Mac or Windows.**
 
 Search for songs, or paste a YouTube, Spotify or Amazon Music link to a song,
-album or playlist. SwimDL finds the audio, saves it as MP3 (the format the
-OpenSwim plays) and copies it onto the headphones in the right order.
+album or playlist. SwimDL finds the audio, saves it as MP3 (which almost every
+player can play) and copies it onto your device in the right order.
 
-![SwimDL searching for songs, with a Spotify album and a song downloading](docs/screenshot.jpg)
+It works with anything that shows up as a drive when you plug it in: MP3
+players, swim and sports headphones, USB sticks, SD cards, and the USB stick
+in your car.
+
+![SwimDL searching YouTube Music, with a Spotify album and a song in Downloads](docs/screenshot.jpg)
 
 ## Download
 
 | | |
 |---|---|
-| **Mac** (macOS 11 or newer, Apple silicon or Intel) | [**SwimDL-Mac.zip**](../../releases/latest/download/SwimDL-Mac.zip) |
-| **Windows** (10 or 11) | [**SwimDL-Windows.exe**](../../releases/latest/download/SwimDL-Windows.exe) |
+| **Mac** (macOS 11 Big Sur or newer, Apple silicon or Intel) | [**SwimDL-Mac.zip**](../../releases/latest/download/SwimDL-Mac.zip) |
+| **Windows** (10 or 11, Intel/AMD or ARM) | [**SwimDL-Windows.exe**](../../releases/latest/download/SwimDL-Windows.exe) |
 
 There's nothing else to install. The first time you open SwimDL it spends a
 minute or two downloading what it needs (a private copy of Python and the
@@ -56,22 +60,35 @@ download tools). After that it opens in a couple of seconds.
    (YT Music, YouTube, Spotify, SoundCloud…).
 2. **Download.** Everything goes into the **Downloads** list. Click **Tracks**
    on an album or playlist to see each song, and where its audio came from.
-3. **Copy to your OpenSwim.** Put the OpenSwim Pro on its USB cradle and plug
-   it into the computer. Open **Library & OpenSwim**, tick what you want, then
-   click **Copy to OpenSwim**. Click **Eject** before unplugging it.
+3. **Copy to your device.** Plug in your player or USB drive. Open
+   **Library & devices**, tick what you want, then click **Copy to** *(your
+   device's name)*. If more than one device is plugged in, pick one under
+   **Copy to**. Click **Eject** before unplugging it.
 
 To quit, close the SwimDL window.
 
-Music is saved to **Music → OpenSwim** in your home folder. You can change
+Music is saved to **Music → SwimDL** in your home folder. You can change
 this in Settings (the ⚙ button). Albums and playlists get their own folder, with
-numbered tracks. The OpenSwim plays files in the order they were copied, so
-SwimDL copies them in that numbered order.
+numbered tracks. Many simple players play files in the order they were copied,
+so SwimDL copies them in that numbered order.
+
+**Phones:** iPhones and most Android phones don't show up as drives. Click
+**Open folder** in SwimDL and add the songs with your phone's own app instead
+(Finder or Apple Music for iPhone, Android File Transfer or Files for Android).
+
+**Keyboard:** press <kbd>/</kbd> to jump to the search box, <kbd>←</kbd>
+<kbd>→</kbd> to switch pages, and <kbd>Esc</kbd> to close Settings. SwimDL
+works with screen readers (VoiceOver, Narrator, NVDA), follows your system's
+light or dark mode, and respects "reduce motion".
 
 ### Settings
 
-- **MP3 quality:** 192 kbps is the default, and plenty for swimming. At that
-  rate the 32 GB OpenSwim Pro holds about 5,000 songs.
+- **MP3 quality:** 192 kbps is the default, and plenty for headphones. At that
+  rate 1 GB holds about 170 songs, so a 32 GB player holds about 5,000.
 - **Even out volume** (on by default): makes every track about equally loud.
+- **Folder on the device** (empty by default): some players only look in one
+  folder, such as `Music` or `MUSIC`. Type its name here and SwimDL copies into
+  it.
 - **Use my browser's YouTube sign-in** (off by default): only needed for songs
   YouTube age-restricts. SwimDL reads that browser's YouTube sign-in on your
   computer and sends it only to YouTube.
@@ -102,33 +119,44 @@ Please use SwimDL only for music you have the right to download.
 - **Downloads suddenly fail for everything.** YouTube changes often, and
   SwimDL updates its downloader once a day when it opens. Close SwimDL and open
   it again.
-- **The OpenSwim doesn't show up.** Check that it's seated on its cradle and the
-  cable is plugged into the computer. It appears as a USB drive within a few
-  seconds.
-- **Setup failed on first start.** Check your internet connection and open SwimDL
-  again. Details are in the setup log:
-  - Mac: `~/Library/Application Support/SwimDL/setup.log`
-  - Windows: `%LOCALAPPDATA%\SwimDL\setup.log`
+- **My device doesn't show up.** Check that it's switched on (or seated in its
+  charging cradle) and that the cable carries data: some cables only charge.
+  Some players need *USB storage* or *File transfer* turned on in their own
+  settings. It appears in SwimDL within a few seconds of showing up as a drive.
+- **Copied songs don't appear on the player.** Some players only read one
+  folder. Set **Folder on the device** in Settings (often `Music`), then copy
+  again.
+- **SwimDL opened in my web browser instead of its own window (Windows).**
+  Its window needs Microsoft Edge WebView2, which Windows 10 and 11 normally
+  have. If it's missing, install the "Evergreen" runtime from Microsoft's
+  WebView2 page and open SwimDL again. Everything works in the browser too.
+- **Setup failed on first start, or SwimDL won't open.** Check your internet
+  connection and open SwimDL again. Details are in the logs (`setup.log` and
+  `app.log`):
+  - Mac: `~/Library/Application Support/SwimDL/`
+  - Windows: `%LOCALAPPDATA%\SwimDL\`
 
 ### Uninstalling
 
 Delete the app (**SwimDL.app** or **SwimDL-Windows.exe**), then delete its
 data folder: `~/Library/Application Support/SwimDL` on a Mac, or
-`%LOCALAPPDATA%\SwimDL` on Windows. Your music in Music → OpenSwim isn't touched.
+`%LOCALAPPDATA%\SwimDL` on Windows. Your settings are in `.swimdl.json` in your
+home folder. Your music in Music → SwimDL isn't touched.
 
 ---
 
 ## For developers
 
 SwimDL is a small Python app. A local web server (`app.py`, listening only on
-`127.0.0.1:8642`) serves a single page (`ui.html`), shown in a native window by
-[pywebview](https://pywebview.flowrl.com/).
+`127.0.0.1`, port 8642 or the next free one) serves a single page (`ui.html`),
+shown in a native window by [pywebview](https://pywebview.flowrl.com/). If no
+native window is available, SwimDL opens in the default browser instead.
 
 | File | What it does |
 |---|---|
 | `engine.py` | Search (YouTube Music via [ytmusicapi](https://github.com/sigma67/ytmusicapi), Spotify songs), reads links into track lists, matches songs, downloads and converts with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg |
 | `app.py` | Download queue, settings, the local API, the app window |
-| `device.py` | Finds the OpenSwim, copies music to it in play order, ejects it |
+| `device.py` | Finds music players and USB drives, copies music in play order, ejects them |
 | `amazon_music.py` | Reads Amazon Music track lists |
 | `ui.html` | The whole interface |
 | `packaging/` | The Mac app launcher, the Windows launcher, the icon, and `build.py` |
@@ -143,7 +171,9 @@ shell launcher and the Windows `.exe` (a small PyInstaller launcher) download
 packages in `requirements.txt` into the user's data folder. That's how the
 YouTube downloader can keep updating itself, since YouTube changes often.
 
-### Run from source
+### Run from source (Windows, Mac or Linux)
+
+Needs Python 3.10 or newer.
 
 ```sh
 python -m venv .venv
@@ -151,9 +181,24 @@ python -m venv .venv
 .venv/bin/python app.py --window                  # or without --window to use your browser
 ```
 
-`Start SwimDL (Windows).cmd` and `Start SwimDL (Mac).command` do the same with
+On Linux, `--window` needs GTK or Qt bindings for pywebview; without them SwimDL
+opens in your browser. Devices are found under `/media` and `/run/media`.
+`Start SwimDL (Windows).cmd` and `Start SwimDL (Mac).command` set this up with
 one double-click. There's also a command line:
 `python engine.py <link> [--to FOLDER] [--bitrate 192k] [--normalize]`.
+
+### Tests
+
+```sh
+pip install -r requirements-dev.txt
+python -m pytest -m "not network"     # fast checks, no internet needed
+python -m pytest -m network           # live YouTube Music and Spotify checks
+```
+
+The tests cover file naming on every filesystem, link parsing, song matching,
+copying to a device (with a folder standing in for the drive), the local
+server's security rules, and the interface's accessibility: every control has a
+name, and text contrast meets WCAG AA in light and dark mode.
 
 ### Build the apps
 
@@ -162,9 +207,10 @@ python packaging/build.py mac        # dist/SwimDL-Mac.zip   (works on any OS)
 python packaging/build.py windows    # dist/SwimDL-Windows.exe (Windows, needs PyInstaller)
 ```
 
-GitHub Actions builds both on every push and test-drives the Mac app on a clean
-Mac. Pushing a tag like `v1.0.0` publishes both files as a release, which is
-where the download links above point.
+GitHub Actions runs the tests on Windows, macOS and Linux, builds both apps,
+and test-drives the Mac app on a clean Mac. Pushing a tag like `v1.1.0`
+publishes both files as a release, which is where the download links above
+point.
 
 ## License
 

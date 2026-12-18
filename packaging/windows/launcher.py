@@ -35,6 +35,7 @@ VENV = os.path.join(DATA, "venv")
 PY = os.path.join(VENV, "Scripts", "python.exe")
 PYW = os.path.join(VENV, "Scripts", "pythonw.exe")
 LOG = os.path.join(DATA, "setup.log")
+APP_LOG = os.path.join(DATA, "app.log")
 
 ENV = dict(os.environ,
            UV_PYTHON_INSTALL_DIR=os.path.join(DATA, "python"),
@@ -141,8 +142,35 @@ def setup(needs_setup, needs_refresh, req_hash, status):
 
 
 def launch():
-    subprocess.Popen([PYW, os.path.join(APP, "app.py"), "--window"], cwd=APP,
-                     creationflags=DETACHED | NO_WINDOW, close_fds=True)
+    """Start SwimDL. Returns None once it's running, or an error message if it quit at once."""
+    try:
+        if os.path.getsize(APP_LOG) > 1_000_000:
+            os.remove(APP_LOG)
+    except OSError:
+        pass
+    env = dict(os.environ, SWIMDL_LOG=APP_LOG, PYTHONDONTWRITEBYTECODE="1")
+    proc = subprocess.Popen([PYW, os.path.join(APP, "app.py"), "--window"], cwd=APP, env=env,
+                            creationflags=DETACHED | NO_WINDOW, close_fds=True)
+    for _ in range(40):  # it's up once it answers, or once it has run for a while
+        time.sleep(0.25)
+        code = proc.poll()
+        if code is not None:
+            return None if code == 0 else f"SwimDL stopped while starting (code {code})."
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8642/api/state", timeout=1):
+                return None
+        except Exception:
+            pass
+    return None
+
+
+def _error_box(text, log):
+    import tkinter as tk
+    from tkinter import messagebox
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showerror("SwimDL couldn't start", f"{text}\n\nDetails: {log}")
+    root.destroy()
 
 
 def run_with_window(work):
@@ -204,7 +232,10 @@ def main():
     if needs_setup or needs_refresh:
         if not run_with_window(lambda status: setup(needs_setup, needs_refresh, req_hash, status)):
             sys.exit(1)
-    launch()
+    err = launch()
+    if err:
+        _error_box(err + " Try opening it again.", APP_LOG)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

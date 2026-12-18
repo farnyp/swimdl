@@ -1,17 +1,18 @@
-"""SwimDL - a local app for getting music onto the Shokz OpenSwim Pro.
+"""SwimDL - find music, save it as MP3 and copy it to any music player or USB drive.
 
-Start it with the launcher for your system ("Start SwimDL (Windows).cmd" or
-"Start SwimDL (Mac).command"), or:  python app.py
-It opens http://127.0.0.1:8642 in your browser. Nothing is reachable from
-other computers; the server only listens on this machine.
+Run it as a desktop app (python app.py --window, which the SwimDL apps do), or
+in your browser (python app.py). The page is served on 127.0.0.1 only, so
+nothing is reachable from other computers.
 """
 
 import json
 import os
+import socket
 import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -21,7 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import device
 import engine
 
-HOST, PORT = "127.0.0.1", 8642
+VERSION = "1.1.0"
+HOST = "127.0.0.1"
+PORTS = range(8642, 8652)  # first free one; 8642 unless another program has it
+PORT = PORTS[0]
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".swimdl.json")
 if "--config" in sys.argv[:-1]:  # alternate settings file (handy for testing)
@@ -32,12 +36,15 @@ PARALLEL_TRACKS = 3
 # Settings
 # --------------------------------------------------------------------------
 
+MUSIC = os.path.join(os.path.expanduser("~"), "Music")
 settings = {
-    "out_dir": os.path.join(os.path.expanduser("~"), "Music", "OpenSwim"),
+    "out_dir": os.path.join(MUSIC, "SwimDL"),
     "bitrate": "192k",
     "normalize": True,
     "cookies_browser": "",
+    "device_folder": "",   # folder on the device to copy into ("" = top level)
 }
+LEGACY_OUT = os.path.join(MUSIC, "OpenSwim")  # default folder before 1.1
 
 
 def load_settings():
@@ -45,10 +52,12 @@ def load_settings():
         with open(CONFIG_PATH, encoding="utf-8") as f:
             saved = json.load(f)
         for k in settings:
-            if k in saved:
+            if k in saved and isinstance(saved[k], type(settings[k])):
                 settings[k] = saved[k]
     except (OSError, ValueError):
-        pass
+        saved = {}
+    if "out_dir" not in saved and device.library(LEGACY_OUT):
+        settings["out_dir"] = LEGACY_OUT  # keep using the music an earlier version downloaded
     engine.COOKIES_BROWSER = settings["cookies_browser"]
 
 
@@ -279,25 +288,30 @@ def download_worker():
 
 
 # --------------------------------------------------------------------------
-# Copying to the OpenSwim
+# Copying to a device
 # --------------------------------------------------------------------------
 
 copy_task = {"status": "idle", "pct": 0, "current": "", "files": 0, "message": ""}
 copy_cancel = threading.Event()
 
 
+def _drive_label(drive):
+    return next((d["label"] for d in device.list_drives() if d["path"] == drive), "the device")
+
+
 def _copy_worker(names, drive):
     copy_cancel.clear()
+    label = _drive_label(drive)
     try:
-        todo = device.plan_copy(settings["out_dir"], names, drive)
+        todo = device.plan_copy(settings["out_dir"], names, drive, settings["device_folder"])
         free = device.shutil.disk_usage(drive).free
         need = sum(s for _, _, s in todo)
         if need > free - 5 * 1024 * 1024:
             copy_task.update(status="error", message=(
-                f"Not enough room: need {need / 1e9:.1f} GB, {free / 1e9:.1f} GB free on the OpenSwim."))
+                f"Not enough room: this needs {need / 1e9:.1f} GB and {label} has {free / 1e9:.1f} GB free."))
             return
         if not todo:
-            copy_task.update(status="done", pct=1, files=0, message="Already on your OpenSwim - nothing to copy.")
+            copy_task.update(status="done", pct=1, files=0, message=f"Already on {label}. Nothing to copy.")
             return
         copy_task.update(status="copying", pct=0, files=len(todo), message="")
 
@@ -309,32 +323,56 @@ def _copy_worker(names, drive):
             device.clean_mac_junk(drive)
         if finished:
             copy_task.update(status="done", pct=1, current="",
-                             message=f"Copied {len(todo)} track{'s' if len(todo) != 1 else ''}. "
-                                     "Eject the OpenSwim before unplugging it.")
+                             message=f"Copied {len(todo)} track{'s' if len(todo) != 1 else ''} to {label}. "
+                                     "Eject it before unplugging.")
         else:
             copy_task.update(status="cancelled", current="", message="Copy stopped.")
+    except PermissionError:
+        copy_task.update(status="error", current="", message=f"{label} is read-only or locked. Check its lock switch.")
+    except OSError as e:
+        copy_task.update(status="error", current="", message=(
+            f"Copy stopped: {e.strerror or e}. Was {label} unplugged?"))
     except Exception as e:
         copy_task.update(status="error", current="", message=f"Copy failed: {e}")
 
 
-def library_state():
+def library_state(drive=None):
     drives = device.list_drives()
     items = device.library(settings["out_dir"])
-    target = next((d for d in drives if d["openswim"]), drives[0] if drives else None)
+    target = next((d for d in drives if d["path"] == drive), drives[0] if drives else None)
     if target:
         for it in items:
             try:
-                it["missing"] = len(device.plan_copy(settings["out_dir"], [it["name"]], target["path"]))
+                it["missing"] = len(device.plan_copy(settings["out_dir"], [it["name"]], target["path"],
+                                                     settings["device_folder"]))
             except OSError:
                 it["missing"] = None
-    return {"root": settings["out_dir"], "items": items, "drives": drives}
+    return {"root": settings["out_dir"], "items": items, "drives": drives,
+            "target": target["path"] if target else None}
 
 
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
 
-ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+class Server(ThreadingHTTPServer):
+    """Local web server that owns its port.
+
+    Windows lets a second program bind a port that's in use when SO_REUSEADDR is
+    set (Python's default), so a second SwimDL would quietly share the port
+    instead of handing over to the first. Ask for exclusive use there instead.
+    """
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def allowed_hosts():
+    return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -351,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _host_ok(self):
-        return self.headers.get("Host", "") in ALLOWED_HOSTS
+        return self.headers.get("Host", "") in allowed_hosts()
 
     def do_GET(self):
         if not self._host_ok():
@@ -366,7 +404,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state":
                 with jobs_lock:
                     js = [j.public() for j in reversed(jobs)]
-                return self._send(200, {"jobs": js, "settings": settings, "window": bool(WINDOW),
+                return self._send(200, {"app": "SwimDL", "version": VERSION,
+                                        "jobs": js, "settings": settings, "window": bool(WINDOW),
                                         "tools": engine.tool_status(), "copy": copy_task})
             if path == "/api/search":
                 query = (q.get("q") or [""])[0].strip()
@@ -376,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"results": []})
                 return self._send(200, {"results": engine.search(query, kind, source=source)})
             if path == "/api/library":
-                return self._send(200, library_state())
+                return self._send(200, library_state((q.get("drive") or [None])[0]))
             return self._send(404, {"error": "not found"})
         except Exception as e:
             traceback.print_exc()
@@ -458,6 +497,8 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError as e:
                     return self._send(400, {"error": f"Can't use that folder: {e}"})
                 settings["out_dir"] = d
+            if "device_folder" in body:
+                settings["device_folder"] = device.safe_subfolder(body["device_folder"]).replace("\\", "/")
             save_settings()
             return self._send(200, {"settings": settings})
 
@@ -475,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
             drive = body.get("drive", "")
             names = [n for n in body.get("names") or [] if n and "/" not in n and "\\" not in n]
             if not device.is_drive(drive):
-                return self._send(400, {"error": "The OpenSwim isn't plugged in."})
+                return self._send(400, {"error": "That device isn't plugged in any more."})
             if copy_task["status"] == "copying":
                 return self._send(409, {"error": "Already copying."})
             if not names:
@@ -520,6 +561,17 @@ ICON = os.path.join(APP_DIR, "icon.png")
 WINDOW_ICON = os.path.join(APP_DIR, "icon.ico" if os.name == "nt" else "icon.png")
 
 
+def _probe(port):
+    """What answers on this port: 'swimdl', 'other', or None (nothing)."""
+    try:
+        with urllib.request.urlopen(f"http://{HOST}:{port}/api/state", timeout=2) as r:
+            return "swimdl" if json.loads(r.read()).get("app") == "SwimDL" else "other"
+    except urllib.error.HTTPError:
+        return "other"
+    except Exception:
+        return None
+
+
 def _bring_existing_to_front(url):
     """Another copy is already running: ask it to show its window (or open the page)."""
     try:
@@ -531,6 +583,35 @@ def _bring_existing_to_front(url):
     except Exception:
         pass
     webbrowser.open(url)
+
+
+def open_server():
+    """Bind the first free port, or return None if SwimDL is already running."""
+    global PORT
+    for port in PORTS:
+        try:
+            server = Server((HOST, port), Handler)
+        except OSError:
+            if _probe(port) == "swimdl":
+                _bring_existing_to_front(f"http://{HOST}:{port}")
+                return None
+            continue  # some other program has this port
+        PORT = port
+        return server
+    raise SystemExit("SwimDL couldn't find a free port (8642-8651).")
+
+
+def _log_to_file():
+    """The desktop apps start SwimDL without a console: keep its messages in a log."""
+    path = os.environ.get("SWIMDL_LOG")
+    if not path:
+        return
+    try:
+        f = open(path, "a", encoding="utf-8", buffering=1)
+        f.write(f"\n--- SwimDL {VERSION} {time.ctime()}\n")
+        sys.stdout = sys.stderr = f
+    except OSError:
+        pass
 
 
 def _mac_dress_up():
@@ -563,14 +644,17 @@ def _mac_dock_icon():
 
 
 def main():
+    _log_to_file()
     load_settings()
-    os.makedirs(settings["out_dir"], exist_ok=True)
-    url = f"http://{HOST}:{PORT}"
     try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
-    except OSError:
-        _bring_existing_to_front(url)  # already running
-        return
+        os.makedirs(settings["out_dir"], exist_ok=True)
+    except OSError:  # e.g. a folder on a drive that's gone: fall back to the default
+        settings["out_dir"] = os.path.join(MUSIC, "SwimDL")
+        os.makedirs(settings["out_dir"], exist_ok=True)
+    server = open_server()
+    if server is None:
+        return  # already running; its window was brought to the front
+    url = f"http://{HOST}:{PORT}"
     threading.Thread(target=download_worker, daemon=True).start()
 
     webview = None
@@ -589,7 +673,9 @@ def main():
                                     background_color="#f4f7fa")
         WINDOW.append(win)
         try:
-            webview.start(_mac_dock_icon, icon=WINDOW_ICON if os.path.exists(WINDOW_ICON) else None)
+            # On Windows insist on Edge WebView2: if it's missing, the browser is the better fallback.
+            gui = "edgechromium" if os.name == "nt" else None
+            webview.start(_mac_dock_icon, gui=gui, icon=WINDOW_ICON if os.path.exists(WINDOW_ICON) else None)
         except Exception:
             traceback.print_exc()
             # No usable web view on this machine - fall back to the browser.
