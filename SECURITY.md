@@ -20,6 +20,12 @@ soon as possible, and credit in the fix if you'd like it.
   sizes. The page runs under a strict Content Security Policy, so only its own
   script runs, and it escapes all text from outside (song titles, drive
   names).
+- **Downloaded music.** yt-dlp may only use its site-specific extractors
+  (its catch-all "generic" extractor is off), and search results may only link
+  to YouTube, YouTube Music and Spotify over HTTPS. ffmpeg re-encodes the first
+  audio stream of each download into a fresh MP3 with no metadata carried over.
+  The result must parse as valid MP3 audio, and all temporary files are
+  deleted whether or not that works.
 - **Setup downloads.** The Mac and Windows apps check the SHA-256 of the uv
   setup tool before running it. uv then installs Python and the libraries in
   `requirements.txt` from their official sources over HTTPS.

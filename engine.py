@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -95,6 +96,9 @@ def _ydl_base():
         "quiet": True, "no_warnings": True, "noprogress": True,
         "retries": 5, "fragment_retries": 5, "socket_timeout": 30,
         "logger": _SilentLogger(),
+        # Only sites yt-dlp knows (YouTube, SoundCloud, Bandcamp...): never its
+        # "any web page" fallback, which would fetch whatever a link points to.
+        "allowed_extractors": ["default", "-generic"],
     }
     if FFMPEG:
         opts["ffmpeg_location"] = FFMPEG
@@ -241,8 +245,28 @@ def search_spotify(query, limit=20):
     return out
 
 
+# Search results may only link to these sites (shown as "Listen" links and
+# used for downloads); anything else is dropped.
+RESULT_HOSTS = {"music.youtube.com", "www.youtube.com", "youtube.com", "m.youtube.com",
+                "youtu.be", "open.spotify.com"}
+
+
+def safe_result(r):
+    """A search result with only known-good links, or None."""
+    u = urllib.parse.urlsplit(str(r.get("url") or ""))
+    if u.scheme != "https" or u.hostname not in RESULT_HOSTS or u.username or u.port:
+        return None
+    if not str(r.get("thumb") or "").startswith("https://"):
+        r["thumb"] = ""
+    return r
+
+
 def search(query, kind="songs", limit=20, source="ytmusic"):
     """Search YouTube Music (songs | videos | albums | playlists) or Spotify (songs)."""
+    return [r for r in map(safe_result, _search(query, kind, limit, source)) if r]
+
+
+def _search(query, kind="songs", limit=20, source="ytmusic"):
     if source == "spotify":
         return search_spotify(query, limit)
     kind = kind if kind in ("songs", "videos", "albums", "playlists") else "songs"
@@ -538,46 +562,80 @@ def download_track(source_url, folder, stem, bitrate="192k", normalize=False,
         elif on_progress and d.get("status") == "finished":
             on_progress(0.88, "converting")
 
-    pp_args = ["-ar", "44100"]
-    if normalize:
-        # Even out loudness between tracks (handy with water in your ears).
-        pp_args = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100"]
 
     opts = {
         **_ydl_base(),
         "format": "bestaudio/best",
-        "outtmpl": os.path.join(folder, tmp_stem + ".%(ext)s"),
+        "outtmpl": os.path.join(folder, tmp_stem + ".src.%(ext)s"),
         "noplaylist": True,
-        "overwrites": False,
+        "overwrites": True,
         "progress_hooks": [hook],
-        "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
-                            "preferredquality": bitrate.rstrip("k")}],
-        "postprocessor_args": {"extractaudio": pp_args},
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(source_url, download=True)
-
-    if not os.path.exists(tmp_mp3):
-        raise RuntimeError("Conversion to MP3 failed")
-    _write_tags(tmp_mp3, tags or {})
-    os.replace(tmp_mp3, target)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(source_url, download=True)
+        downloaded = [os.path.join(folder, f) for f in os.listdir(folder)
+                      if f.startswith(tmp_stem + ".src.") and not f.endswith((".part", ".ytdl"))]
+        if not downloaded:
+            raise RuntimeError("The download didn't finish.")
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled("Cancelled")
+        to_mp3(downloaded[0], tmp_mp3, bitrate, normalize)
+        check_mp3(tmp_mp3)
+        _write_tags(tmp_mp3, tags or {})
+        os.replace(tmp_mp3, target)
+    finally:
+        remove_partials(folder, stem)  # nothing but the finished MP3 stays
     if on_progress:
         on_progress(1.0, "done")
     return info
 
 
+class NotAudio(RuntimeError):
+    pass
+
+
+def to_mp3(src, dst, bitrate="192k", normalize=False):
+    """Encode the first audio stream of src into a brand-new MP3. Nothing else
+    from the downloaded file (tags, pictures, attachments, other streams) is
+    carried over, and it's always re-encoded, even if the site served an MP3."""
+    if not FFMPEG:
+        raise RuntimeError("ffmpeg is missing")
+    cmd = [FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
+           "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+           "-vn", "-sn", "-dn", "-c:a", "libmp3lame", "-b:a", bitrate, "-ar", "44100"]
+    if normalize:
+        # Even out loudness between tracks (handy with water in your ears).
+        cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
+    cmd += ["-f", "mp3", dst]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=0x08000000 if os.name == "nt" else 0)  # no console window
+    if r.returncode != 0 or not os.path.exists(dst):
+        raise NotAudio("That wasn't a song (no audio in it), so it was deleted.")
+
+
+def check_mp3(path):
+    """Make sure a finished download really is a playable MP3, or raise NotAudio."""
+    from mutagen.mp3 import MP3, HeaderNotFoundError
+    try:
+        info = MP3(path).info
+    except (HeaderNotFoundError, Exception) as e:
+        raise NotAudio("That wasn't a song (not valid audio), so it was deleted.") from e
+    if not info.length or info.length < 1 or not info.bitrate or info.sketchy:
+        raise NotAudio("That wasn't a song (not valid audio), so it was deleted.")
+
+
 def _write_tags(path, tags):
     try:
         from mutagen.easyid3 import EasyID3
-        from mutagen.id3 import ID3NoHeaderError
-        try:
-            audio = EasyID3(path)
-        except ID3NoHeaderError:
-            from mutagen.mp3 import MP3
-            mp3 = MP3(path)
-            mp3.add_tags()
-            mp3.save()
-            audio = EasyID3(path)
+        from mutagen.mp3 import MP3
+        mp3 = MP3(path)
+        if mp3.tags is not None:
+            mp3.delete()  # start clean: only the tags below end up in the file
+        mp3 = MP3(path)
+        mp3.add_tags()
+        mp3.save()
+        audio = EasyID3(path)
         for key in ("title", "artist", "album", "tracknumber"):
             if tags.get(key):
                 audio[key] = str(tags[key])

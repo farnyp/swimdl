@@ -110,6 +110,13 @@ light or dark mode, and respects "reduce motion".
   other people's accounts on the same computer can't drive it or read your
   settings. The window also runs only SwimDL's own code, so a song title with
   hidden code in it is shown as plain text.
+- **Only clean songs, never programs.** SwimDL only downloads from music and
+  video sites it specifically supports, never from a random web page, and
+  search results only link to YouTube, YouTube Music and Spotify. Every song is
+  re-encoded from its audio alone into a brand-new MP3, then checked to be real,
+  playable audio. Anything else (a program, a script, a zip pretending to be a
+  song) is refused and deleted, and only the finished MP3 ever reaches your
+  music folder.
 - **Checked downloads.** On first start the apps download a small setup tool
   (uv) and check it against a known fingerprint before running it. Python and
   the downloader libraries come from their official sources over HTTPS.

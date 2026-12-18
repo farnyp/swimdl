@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import device
 import engine
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 HOST = "127.0.0.1"
 PORTS = range(8642, 8652)  # first free one; 8642 unless another program has it
 PORT = PORTS[0]
@@ -202,6 +202,9 @@ def _friendly(e):
     if "cookie" in low and ("database" in low or "decrypt" in low or "could not" in low or "failed" in low):
         return (f"Couldn't read your {engine.COOKIES_BROWSER or 'browser'} sign-in. "
                 "Close that browser and retry, or pick Firefox in Settings.")
+    if "no suitable extractor" in low or "unsupported url" in low:
+        return ("SwimDL doesn't download from that website. Use a link from YouTube, "
+                "YouTube Music, Spotify, SoundCloud, Bandcamp or another music site.")
     if "private" in low:
         return "That playlist or video is private."
     if "unavailable" in low or "not available" in low:

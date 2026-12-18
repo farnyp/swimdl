@@ -260,6 +260,7 @@ def test_eject_only_takes_a_drive_letter(monkeypatch):
     ("ERROR: [youtube] x: Sign in to confirm your age", "Age-restricted"),
     ("Sign in to confirm you're not a bot", "not a bot"),
     ("Private video", "private"),
+    ("ERROR: No suitable extractor found for URL https://example.com/x.exe", "doesn't download from that website"),
     ("Video unavailable", "Not available"),
     ("<urlopen error [Errno 11001] getaddrinfo failed>", "Network problem"),
 ])
