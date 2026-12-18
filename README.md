@@ -25,6 +25,19 @@ download tools). After that it opens in a couple of seconds.
 
 ### Installing on a Mac
 
+**Easiest, with no security warning:** open **Terminal** (press ⌘-Space, type
+*Terminal*, press Return), paste this line and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/farnyp/swimdl/main/install-mac.sh | bash
+```
+
+It downloads the latest SwimDL-Mac.zip, checks it against the fingerprint
+GitHub publishes for it, puts SwimDL in Applications and opens it. Run the
+same line again any time to update. ([What the script does](install-mac.sh).)
+
+**Or by hand:**
+
 1. Download **SwimDL-Mac.zip** and double-click it to unzip it.
 2. Drag **SwimDL** into your **Applications** folder.
 3. Open SwimDL. Because it isn't from the App Store, macOS blocks it the first time:

@@ -101,6 +101,15 @@ jobs:
         run: |
           python -m pip install -r requirements.txt -r requirements-dev.txt
           python -m pytest -m "not network" -v
+      - name: "Test: the one-line installer (installs the latest release)"
+        run: |
+          cat install-mac.sh | SWIMDL_NO_OPEN=1 bash
+          APP=/Applications/SwimDL.app; [ -d "$APP" ] || APP="$HOME/Applications/SwimDL.app"
+          test -x "$APP/Contents/MacOS/SwimDL"
+          if xattr -r "$APP" | grep -q quarantine; then echo "Still flagged: macOS would warn"; exit 1; fi
+          echo "No quarantine flag: opens without a warning"
+          spctl --assess --type execute "$APP" 2>&1 || true   # (for the log)
+          rm -rf "$APP"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: SwimDL-Mac
@@ -168,6 +177,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: out
@@ -175,6 +187,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --notes-file packaging/release-notes.md --generate-notes \
             --title "SwimDL $GITHUB_REF_NAME" \
             out/SwimDL-Windows/SwimDL-Windows.exe out/SwimDL-Mac/SwimDL-Mac.zip
