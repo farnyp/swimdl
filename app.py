@@ -1,0 +1,614 @@
+"""SwimDL - a local app for getting music onto the Shokz OpenSwim Pro.
+
+Start it with the launcher for your system ("Start SwimDL (Windows).cmd" or
+"Start SwimDL (Mac).command"), or:  python app.py
+It opens http://127.0.0.1:8642 in your browser. Nothing is reachable from
+other computers; the server only listens on this machine.
+"""
+
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import urllib.request
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import device
+import engine
+
+HOST, PORT = "127.0.0.1", 8642
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".swimdl.json")
+if "--config" in sys.argv[:-1]:  # alternate settings file (handy for testing)
+    CONFIG_PATH = sys.argv[sys.argv.index("--config") + 1]
+PARALLEL_TRACKS = 3
+
+# --------------------------------------------------------------------------
+# Settings
+# --------------------------------------------------------------------------
+
+settings = {
+    "out_dir": os.path.join(os.path.expanduser("~"), "Music", "OpenSwim"),
+    "bitrate": "192k",
+    "normalize": True,
+    "cookies_browser": "",
+}
+
+
+def load_settings():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            saved = json.load(f)
+        for k in settings:
+            if k in saved:
+                settings[k] = saved[k]
+    except (OSError, ValueError):
+        pass
+    engine.COOKIES_BROWSER = settings["cookies_browser"]
+
+
+def save_settings():
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------------
+# Download jobs
+# --------------------------------------------------------------------------
+
+jobs = []
+jobs_lock = threading.Lock()
+_next_id = [1]
+download_queue_event = threading.Event()
+resolver_pool = ThreadPoolExecutor(max_workers=2)
+
+
+class Job:
+    def __init__(self, url, hint=None):
+        with jobs_lock:
+            self.id = _next_id[0]
+            _next_id[0] += 1
+        self.url = url
+        self.hint = hint or {}
+        self.kind = engine.classify(url) or "unknown"
+        self.source = engine.source_label(url)
+        self.name = self.hint.get("title") or url
+        self.status = "resolving"     # resolving > queued > running > done|partial|error|cancelled
+        self.message = ""
+        self.is_list = False
+        self.folder = ""
+        self.tracks = []
+        self.cancel = threading.Event()
+        self.added = time.time()
+
+    def log(self, msg):
+        self.message = msg
+
+    def public(self):
+        counts = {}
+        for t in self.tracks:
+            counts[t["status"]] = counts.get(t["status"], 0) + 1
+        done = counts.get("done", 0) + counts.get("have", 0)
+        active = [t for t in self.tracks if t["status"] in ("matching", "downloading")]
+        progress = (done + sum(t["pct"] for t in active)) / len(self.tracks) if self.tracks else 0
+        return {
+            "id": self.id, "url": self.url, "kind": self.kind, "source": self.source, "name": self.name,
+            "status": self.status, "message": self.message, "is_list": self.is_list,
+            "total": len(self.tracks), "done": done,
+            "failed": counts.get("failed", 0), "progress": round(progress, 4),
+            "folder": os.path.basename(self.folder) if self.is_list else "",
+            "tracks": [{k: t[k] for k in ("n", "title", "artist", "status", "pct", "note")}
+                       for t in self.tracks],
+        }
+
+
+def add_job(url, hint=None):
+    job = Job(url, hint)
+    with jobs_lock:
+        jobs.append(job)
+    if job.kind == "unknown":
+        job.status, job.message = "error", "That isn't a link I can read."
+        return job
+    resolver_pool.submit(_resolve_job, job)
+    return job
+
+
+def _resolve_job(job):
+    try:
+        h = job.hint
+        if h.get("single") and h.get("title"):
+            # A song picked from search: we already know what it is.
+            artist, title = h.get("artist", ""), h["title"]
+            if h.get("kind") == "videos":
+                a2, t2 = engine.split_artist_title(title, artist)
+                artist, title = a2 or artist, t2
+            # Spotify audio is copy-protected: a Spotify pick is matched on YouTube Music.
+            src = None if job.kind == "spotify" else job.url
+            plan = {"name": title, "is_list": False,
+                    "tracks": [engine._track(title, artist, h.get("duration"), h.get("album"), src)]}
+        else:
+            job.message = "Reading track list..."
+            plan = engine.resolve(job.url, log=job.log)
+        if not plan["tracks"]:
+            raise ValueError("No tracks found there.")
+        job.name = plan["name"] or job.name
+        job.is_list = plan["is_list"]
+        out = settings["out_dir"]
+        job.folder = os.path.join(out, engine.sanitize(job.name)) if job.is_list else out
+        width = max(2, len(str(len(plan["tracks"]))))
+        for i, t in enumerate(plan["tracks"], 1):
+            label = engine.track_label(t["artist"], t["title"])
+            stem = engine.sanitize(f"{i:0{width}d} - {label}" if job.is_list else label)
+            job.tracks.append({**t, "n": i, "stem": stem, "status": "pending", "pct": 0, "note": ""})
+        job.message = ""
+        job.status = "queued"
+        download_queue_event.set()
+    except Exception as e:
+        job.status, job.message = "error", _friendly(e)
+
+
+_AGE = ("confirm your age", "age-restricted", "age restricted", "inappropriate for some users")
+_GONE = ("video unavailable", "is not available", "private video", "copyright", "blocked it",
+         "has been removed", "this video is unavailable")
+
+
+def _friendly(e):
+    msg = str(e).replace("ERROR: ", "").strip()
+    low = msg.lower()
+    if any(k in low for k in _AGE):
+        if engine.COOKIES_BROWSER:
+            return f"Age-restricted, and the {engine.COOKIES_BROWSER} sign-in didn't unlock it. Make sure you're signed in to YouTube there."
+        return "Age-restricted on YouTube. Turn on \"Use my browser's YouTube sign-in\" in Settings to get it."
+    if "not a bot" in low:
+        return "YouTube asked to confirm you're not a bot. Wait a few minutes, then retry."
+    if "cookie" in low and ("database" in low or "decrypt" in low or "could not" in low or "failed" in low):
+        return (f"Couldn't read your {engine.COOKIES_BROWSER or 'browser'} sign-in. "
+                "Close that browser and retry, or pick Firefox in Settings.")
+    if "private" in low:
+        return "That playlist or video is private."
+    if "unavailable" in low or "not available" in low:
+        return "Not available (removed, private or region-locked)."
+    if "urlopen error" in low or "getaddrinfo" in low or "timed out" in low or "connection" in low:
+        return "Network problem. Check your internet connection."
+    return msg.splitlines()[0][:220] if msg else e.__class__.__name__
+
+
+def _try_another_version(err):
+    low = str(err).lower()
+    return any(k in low for k in _AGE + _GONE)
+
+
+def _download_one(job, t):
+    if job.cancel.is_set():
+        return
+    t["retry_later"] = False
+    target = os.path.join(job.folder, t["stem"] + ".mp3")
+    if os.path.exists(target):
+        t.update(status="have", pct=1, note="already downloaded")
+        return
+
+    def prog(frac, phase):
+        t["pct"] = round(frac, 3)
+        if phase == "converting":
+            t["note"] = "converting to MP3" + (" + levelling volume" if settings["normalize"] else "")
+
+    # Songs we matched ourselves (Spotify/Amazon) get up to 3 candidates: if the
+    # best match is age-restricted or gone, the next-best version usually works.
+    matched = not t["url"]
+    tried = set()
+    last_err = None
+    for attempt in range(3 if matched else 1):
+        try:
+            src = t["url"]
+            if matched:
+                t.update(status="matching", pct=0,
+                         note="finding on YouTube Music..." if attempt == 0 else "trying another version...")
+                m = engine.find_match(t["title"], t["artist"], t["duration"], exclude=tried)
+                if not m:
+                    if last_err is None:
+                        last_err = RuntimeError("Couldn't find this song on YouTube Music.")
+                    break
+                tried.add(m["id"])
+                src = m["url"]
+                t["match"] = f"from {engine.source_label(m['url'])}: {engine.track_label(m['artist'], m['title'])}"
+                t["note"] = t["match"]
+            t["status"] = "downloading"
+            engine.download_track(
+                src, job.folder, t["stem"], settings["bitrate"], settings["normalize"],
+                tags={"title": t["title"], "artist": t["artist"],
+                      "album": job.name if job.is_list else t["album"],
+                      "tracknumber": t["n"] if job.is_list else ""},
+                on_progress=prog, cancel=job.cancel)
+            t.update(status="done", pct=1, note=t.get("match", ""))
+            return
+        except Exception as e:
+            engine.remove_partials(job.folder, t["stem"])
+            if job.cancel.is_set():
+                t.update(status="cancelled", pct=0, note="")
+                return
+            last_err = e
+            if not _try_another_version(e):
+                break
+    t.update(status="failed", pct=0, note=_friendly(last_err))
+    t["retry_later"] = "not a bot" in str(last_err).lower()
+
+
+def download_worker():
+    while True:
+        download_queue_event.wait()
+        download_queue_event.clear()
+        while True:
+            with jobs_lock:
+                job = next((j for j in jobs if j.status == "queued"), None)
+                if job:
+                    job.status = "running"
+            if not job:
+                break
+            todo = [t for t in job.tracks if t["status"] in ("pending", "failed", "cancelled")]
+            for t in todo:
+                t.update(status="pending", pct=0, note="")
+            with ThreadPoolExecutor(max_workers=PARALLEL_TRACKS) as pool:
+                list(pool.map(lambda t: _download_one(job, t), todo))
+            # YouTube's "are you a bot" check usually passes after a short pause.
+            later = [t for t in job.tracks if t["status"] == "failed" and t.get("retry_later")]
+            if later and not job.cancel.is_set():
+                for t in later:
+                    t.update(status="pending", note="YouTube asked to slow down. Retrying in a minute...")
+                job.cancel.wait(60)
+                for t in later:
+                    _download_one(job, t)
+            failed = sum(1 for t in job.tracks if t["status"] == "failed")
+            ok = sum(1 for t in job.tracks if t["status"] in ("done", "have"))
+            if job.cancel.is_set():
+                job.status = "cancelled"
+            elif failed and ok:
+                job.status = "partial"
+            elif failed:
+                job.status = "error"
+                job.message = job.tracks[0]["note"] if len(job.tracks) == 1 else "Nothing downloaded."
+            else:
+                job.status = "done"
+
+
+# --------------------------------------------------------------------------
+# Copying to the OpenSwim
+# --------------------------------------------------------------------------
+
+copy_task = {"status": "idle", "pct": 0, "current": "", "files": 0, "message": ""}
+copy_cancel = threading.Event()
+
+
+def _copy_worker(names, drive):
+    copy_cancel.clear()
+    try:
+        todo = device.plan_copy(settings["out_dir"], names, drive)
+        free = device.shutil.disk_usage(drive).free
+        need = sum(s for _, _, s in todo)
+        if need > free - 5 * 1024 * 1024:
+            copy_task.update(status="error", message=(
+                f"Not enough room: need {need / 1e9:.1f} GB, {free / 1e9:.1f} GB free on the OpenSwim."))
+            return
+        if not todo:
+            copy_task.update(status="done", pct=1, files=0, message="Already on your OpenSwim - nothing to copy.")
+            return
+        copy_task.update(status="copying", pct=0, files=len(todo), message="")
+
+        def prog(frac, i, name):
+            copy_task.update(pct=round(frac, 4), current=f"{i + 1}/{len(todo)}  {name}")
+
+        finished = device.copy_files(todo, prog, copy_cancel)
+        if device.IS_MAC:
+            device.clean_mac_junk(drive)
+        if finished:
+            copy_task.update(status="done", pct=1, current="",
+                             message=f"Copied {len(todo)} track{'s' if len(todo) != 1 else ''}. "
+                                     "Eject the OpenSwim before unplugging it.")
+        else:
+            copy_task.update(status="cancelled", current="", message="Copy stopped.")
+    except Exception as e:
+        copy_task.update(status="error", current="", message=f"Copy failed: {e}")
+
+
+def library_state():
+    drives = device.list_drives()
+    items = device.library(settings["out_dir"])
+    target = next((d for d in drives if d["openswim"]), drives[0] if drives else None)
+    if target:
+        for it in items:
+            try:
+                it["missing"] = len(device.plan_copy(settings["out_dir"], [it["name"]], target["path"]))
+            except OSError:
+                it["missing"] = None
+    return {"root": settings["out_dir"], "items": items, "drives": drives}
+
+
+# --------------------------------------------------------------------------
+# HTTP
+# --------------------------------------------------------------------------
+
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _host_ok(self):
+        return self.headers.get("Host", "") in ALLOWED_HOSTS
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, {"error": "forbidden"})
+        parsed = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(parsed.query)
+        path = parsed.path
+        try:
+            if path in ("/", "/index.html"):
+                with open(os.path.join(APP_DIR, "ui.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html")
+            if path == "/api/state":
+                with jobs_lock:
+                    js = [j.public() for j in reversed(jobs)]
+                return self._send(200, {"jobs": js, "settings": settings, "window": bool(WINDOW),
+                                        "tools": engine.tool_status(), "copy": copy_task})
+            if path == "/api/search":
+                query = (q.get("q") or [""])[0].strip()
+                kind = (q.get("kind") or ["songs"])[0]
+                source = (q.get("source") or ["ytmusic"])[0]
+                if not query:
+                    return self._send(200, {"results": []})
+                return self._send(200, {"results": engine.search(query, kind, source=source)})
+            if path == "/api/library":
+                return self._send(200, library_state())
+            return self._send(404, {"error": "not found"})
+        except Exception as e:
+            traceback.print_exc()
+            return self._send(500, {"error": _friendly(e)})
+
+    def do_POST(self):
+        # The custom header can't be sent cross-site without a CORS preflight,
+        # which this server never approves - so other websites can't drive it.
+        if not self._host_ok() or self.headers.get("X-SwimDL") != "1":
+            return self._send(403, {"error": "forbidden"})
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "bad json"})
+        try:
+            return self._post(self.path, body)
+        except Exception as e:
+            traceback.print_exc()
+            return self._send(500, {"error": _friendly(e)})
+
+    def _post(self, path, body):
+        if path == "/api/queue":
+            added = []
+            for item in body.get("items") or []:
+                url = (item.get("url") or "").strip()
+                if url:
+                    added.append(add_job(url, item).id)
+            for url in (body.get("text") or "").split():
+                if url.strip():
+                    added.append(add_job(url.strip()).id)
+            return self._send(200, {"queued": added})
+
+        if path in ("/api/cancel", "/api/retry", "/api/remove"):
+            with jobs_lock:
+                job = next((j for j in jobs if j.id == body.get("id")), None)
+            if not job:
+                return self._send(404, {"error": "no such job"})
+            if path == "/api/cancel":
+                job.cancel.set()
+                if job.status in ("queued", "resolving"):
+                    job.status = "cancelled"
+            elif path == "/api/retry":
+                if job.status in ("partial", "error", "cancelled"):
+                    job.cancel.clear()
+                    job.message = ""
+                    if job.tracks:
+                        job.status = "queued"
+                        download_queue_event.set()
+                    else:
+                        job.status = "resolving"
+                        resolver_pool.submit(_resolve_job, job)
+            else:
+                with jobs_lock:
+                    if job.status not in ("running", "resolving"):
+                        jobs.remove(job)
+            return self._send(200, {"ok": True})
+
+        if path == "/api/clear":
+            with jobs_lock:
+                jobs[:] = [j for j in jobs if j.status in ("running", "queued", "resolving")]
+            return self._send(200, {"ok": True})
+
+        if path == "/api/settings":
+            if "bitrate" in body and body["bitrate"] in engine.BITRATES:
+                settings["bitrate"] = body["bitrate"]
+            if "normalize" in body:
+                settings["normalize"] = bool(body["normalize"])
+            if "cookies_browser" in body:
+                b = str(body["cookies_browser"] or "")
+                settings["cookies_browser"] = b if b in engine.COOKIE_BROWSERS else ""
+                engine.COOKIES_BROWSER = settings["cookies_browser"]
+            if "out_dir" in body:
+                d = os.path.expanduser(str(body["out_dir"]).strip())
+                if not os.path.isabs(d):
+                    return self._send(400, {"error": "Use a full folder path."})
+                try:
+                    os.makedirs(d, exist_ok=True)
+                except OSError as e:
+                    return self._send(400, {"error": f"Can't use that folder: {e}"})
+                settings["out_dir"] = d
+            save_settings()
+            return self._send(200, {"settings": settings})
+
+        if path == "/api/open-folder":
+            target = settings["out_dir"]
+            name = body.get("name")
+            if name and os.path.isdir(os.path.join(target, name)) and os.sep not in name:
+                target = os.path.join(target, name)
+            if body.get("drive") and device.is_drive(body["drive"]):
+                target = body["drive"]
+            device.open_in_file_browser(target)
+            return self._send(200, {"ok": True})
+
+        if path == "/api/copy":
+            drive = body.get("drive", "")
+            names = [n for n in body.get("names") or [] if n and "/" not in n and "\\" not in n]
+            if not device.is_drive(drive):
+                return self._send(400, {"error": "The OpenSwim isn't plugged in."})
+            if copy_task["status"] == "copying":
+                return self._send(409, {"error": "Already copying."})
+            if not names:
+                return self._send(400, {"error": "Pick something to copy."})
+            copy_task.update(status="copying", pct=0, current="Getting ready...", message="")
+            threading.Thread(target=_copy_worker, args=(names, drive), daemon=True).start()
+            return self._send(200, {"ok": True})
+
+        if path == "/api/cancel-copy":
+            copy_cancel.set()
+            return self._send(200, {"ok": True})
+
+        if path == "/api/eject":
+            drive = body.get("drive", "")
+            if not device.is_drive(drive):
+                return self._send(400, {"error": "Drive not found."})
+            ok, msg = device.eject(drive)
+            if ok:
+                copy_task.update(status="idle", message="")
+            return self._send(200, {"ok": ok, "message": msg})
+
+        if path == "/api/focus":
+            if WINDOW:
+                try:
+                    WINDOW[0].restore()
+                    WINDOW[0].show()
+                except Exception:
+                    pass
+            return self._send(200, {"window": bool(WINDOW)})
+
+        if path == "/api/quit":
+            self._send(200, {"ok": True})
+            threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+            return None
+
+        return self._send(404, {"error": "not found"})
+
+
+WINDOW = []          # the native window, when running as a desktop app
+WINDOW_MODE = "--window" in sys.argv
+ICON = os.path.join(APP_DIR, "icon.png")
+WINDOW_ICON = os.path.join(APP_DIR, "icon.ico" if os.name == "nt" else "icon.png")
+
+
+def _bring_existing_to_front(url):
+    """Another copy is already running: ask it to show its window (or open the page)."""
+    try:
+        req = urllib.request.Request(url + "/api/focus", data=b"{}", method="POST",
+                                     headers={"X-SwimDL": "1", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            if json.loads(r.read()).get("window"):
+                return
+    except Exception:
+        pass
+    webbrowser.open(url)
+
+
+def _mac_dress_up():
+    """On macOS, show 'SwimDL' (not 'Python') in the menu bar and our icon in the Dock."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from Foundation import NSBundle
+        info = NSBundle.mainBundle().infoDictionary()
+        info["CFBundleName"] = "SwimDL"
+        info["CFBundleDisplayName"] = "SwimDL"
+    except Exception:
+        pass
+
+
+def _mac_dock_icon():
+    if sys.platform != "darwin" or not os.path.exists(ICON):
+        return
+    try:
+        from AppKit import NSApplication, NSImage
+        from PyObjCTools import AppHelper
+
+        def set_icon():
+            img = NSImage.alloc().initWithContentsOfFile_(ICON)
+            if img:
+                NSApplication.sharedApplication().setApplicationIconImage_(img)
+        AppHelper.callAfter(set_icon)
+    except Exception:
+        pass
+
+
+def main():
+    load_settings()
+    os.makedirs(settings["out_dir"], exist_ok=True)
+    url = f"http://{HOST}:{PORT}"
+    try:
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError:
+        _bring_existing_to_front(url)  # already running
+        return
+    threading.Thread(target=download_worker, daemon=True).start()
+
+    webview = None
+    if WINDOW_MODE:
+        try:
+            import webview
+        except Exception:
+            traceback.print_exc()
+            webview = None
+
+    if webview is not None:
+        # Desktop app: the page lives in its own window; closing it quits SwimDL.
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _mac_dress_up()
+        win = webview.create_window("SwimDL", url, width=1200, height=840, min_size=(760, 560),
+                                    background_color="#f4f7fa")
+        WINDOW.append(win)
+        try:
+            webview.start(_mac_dock_icon, icon=WINDOW_ICON if os.path.exists(WINDOW_ICON) else None)
+        except Exception:
+            traceback.print_exc()
+            # No usable web view on this machine - fall back to the browser.
+            WINDOW.clear()
+            webbrowser.open(url)
+            while True:  # the server thread keeps running; Quit in the page stops it
+                time.sleep(3600)
+        os._exit(0)
+
+    if "--no-browser" not in sys.argv:
+        threading.Thread(target=lambda: (time.sleep(0.6), webbrowser.open(url)), daemon=True).start()
+    print(f"SwimDL is running at {url}")
+    print(f"Music is saved to {settings['out_dir']}")
+    print("Leave this window open while you use SwimDL. Use Quit in the app to stop it.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

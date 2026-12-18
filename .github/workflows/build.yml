@@ -1,0 +1,106 @@
+name: Build apps
+
+# Every push builds SwimDL-Windows.exe and SwimDL-Mac.zip, and test-drives the
+# Mac app on a clean Mac. Pushing a tag like v1.0.0 also publishes both files
+# as a GitHub Release (the download links in the README).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build SwimDL-Windows.exe
+        run: |
+          python -m pip install "pyinstaller>=6,<7"
+          python packaging/build.py windows
+        env:
+          SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwimDL-Windows
+          path: dist/SwimDL-Windows.exe
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build SwimDL-Mac.zip
+        run: python3 packaging/build.py mac
+        env:
+          SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwimDL-Mac
+          path: dist/SwimDL-Mac.zip
+
+      - name: "Test: first start on a clean Mac"
+        timeout-minutes: 15
+        run: |
+          cd "$RUNNER_TEMP"
+          ditto -x -k "$GITHUB_WORKSPACE/dist/SwimDL-Mac.zip" .
+          ls -l SwimDL.app/Contents/MacOS
+          SwimDL.app/Contents/MacOS/SwimDL > launcher.out 2>&1 &
+          for i in $(seq 1 120); do
+            curl -sf http://127.0.0.1:8642/api/state > state.json && break
+            sleep 5
+          done
+          echo "--- setup.log"; tail -40 "$HOME/Library/Application Support/SwimDL/setup.log" || true
+          echo "--- state"; cat state.json
+          grep -q '"window": true' state.json && echo "Opened in its own window" || { echo "No app window"; exit 1; }
+      - name: "Test: search"
+        run: |
+          curl -sf "http://127.0.0.1:8642/api/search?q=dua%20lipa&kind=songs" \
+            | python3 -c "import json,sys; r=json.load(sys.stdin)['results']; print(len(r), 'results; first:', r[0]['title'], '-', r[0]['artist']); assert r"
+      - name: "Test: download one song (YouTube may block CI servers)"
+        continue-on-error: true
+        run: |
+          curl -sf -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' \
+            -d '{"text":"https://music.youtube.com/watch?v=qumO-vBey2Q"}' http://127.0.0.1:8642/api/queue
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8642/api/state > state.json
+            python3 -c "import json; j=json.load(open('state.json'))['jobs'][0]; print(j['status'], j['message'], [t['note'] for t in j['tracks']]); exit(0 if j['status'] in ('done','error','partial') else 1)" && break
+            sleep 5
+          done
+          ls -l "$HOME/Music/OpenSwim"
+          ls "$HOME/Music/OpenSwim" | grep -q '\.mp3$'
+      - name: Screenshot
+        if: always()
+        run: screencapture -x "$RUNNER_TEMP/swimdl-mac.png" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-test-screenshot
+          path: ${{ runner.temp }}/swimdl-mac.png
+          if-no-files-found: ignore
+      - name: Quit
+        if: always()
+        run: curl -s -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8642/api/quit || true
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+            --title "SwimDL $GITHUB_REF_NAME" \
+            out/SwimDL-Windows/SwimDL-Windows.exe out/SwimDL-Mac/SwimDL-Mac.zip

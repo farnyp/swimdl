@@ -1,0 +1,89 @@
+#!/bin/bash
+# SwimDL.app launcher.
+#
+# The first time it runs, it downloads what SwimDL needs into
+# ~/Library/Application Support/SwimDL (a private copy of Python plus the
+# downloader libraries), so nothing has to be installed by hand. After that it
+# just opens SwimDL, refreshing the YouTube downloader at most once a day.
+# To uninstall: delete SwimDL.app and that folder.
+
+UV_VERSION="0.13.17"
+PY_VERSION="3.12"
+
+CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$CONTENTS/Resources/app"
+ICON="$CONTENTS/Resources/icon.icns"
+DATA="$HOME/Library/Application Support/SwimDL"
+LOG="$DATA/setup.log"
+UV="$DATA/bin/uv"
+VENV="$DATA/venv"
+PY="$VENV/bin/python"
+REQ="$APP/requirements.txt"
+
+mkdir -p "$DATA/bin" || exit 1
+: > "$LOG"
+export UV_PYTHON_INSTALL_DIR="$DATA/python"
+export UV_CACHE_DIR="$DATA/cache"
+export UV_PYTHON_PREFERENCE="only-managed"
+export UV_NO_CONFIG=1
+export PYTHONDONTWRITEBYTECODE=1   # never write into the app bundle
+
+DIALOG=""
+show_progress() {
+  [ -n "$DIALOG" ] && return
+  osascript -e "display dialog \"Getting SwimDL ready...
+
+The first start downloads what SwimDL needs. This takes a minute or two and only happens once.\" with title \"SwimDL\" buttons {\"OK\"} default button 1 with icon (POSIX file \"$ICON\") giving up after 900" >/dev/null 2>&1 &
+  DIALOG=$!
+}
+hide_progress() {
+  [ -n "$DIALOG" ] && kill "$DIALOG" 2>/dev/null
+  DIALOG=""
+}
+fail() {
+  hide_progress
+  osascript -e "display alert \"SwimDL couldn't start\" message \"$1
+
+Details: ~/Library/Application Support/SwimDL/setup.log\" as critical" >/dev/null 2>&1
+  exit 1
+}
+
+REQ_HASH="$(shasum "$REQ" | cut -d' ' -f1)"
+
+# 1. uv: a small tool that fetches Python and packages.
+if [ ! -x "$UV" ]; then
+  show_progress
+  case "$(uname -m)" in
+    arm64) TARGET="aarch64-apple-darwin" ;;
+    *)     TARGET="x86_64-apple-darwin" ;;
+  esac
+  echo "Downloading uv $UV_VERSION ($TARGET)" >>"$LOG"
+  curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$TARGET.tar.gz" \
+    | tar -xzf - -C "$DATA/bin" --strip-components 1 "uv-$TARGET/uv" >>"$LOG" 2>&1
+  [ -x "$UV" ] || fail "Couldn't download setup tools. Check your internet connection and open SwimDL again."
+fi
+
+# 2. Python + libraries (first run, or after SwimDL itself was updated).
+if [ ! -x "$PY" ] || [ "$(cat "$DATA/req-hash" 2>/dev/null)" != "$REQ_HASH" ]; then
+  show_progress
+  if [ ! -x "$PY" ]; then
+    if ! "$UV" venv --python "$PY_VERSION" "$VENV" >>"$LOG" 2>&1; then
+      # A half-finished earlier attempt can trip uv up: start Python over once.
+      rm -rf "$DATA/python" "$VENV"
+      "$UV" venv --python "$PY_VERSION" "$VENV" >>"$LOG" 2>&1 \
+        || fail "Couldn't download Python. Check your internet connection and open SwimDL again."
+    fi
+  fi
+  "$UV" pip install --python "$PY" -r "$REQ" >>"$LOG" 2>&1 \
+    || fail "Couldn't download SwimDL's parts. Check your internet connection and open SwimDL again."
+  echo "$REQ_HASH" > "$DATA/req-hash"
+  touch "$DATA/last-update"
+elif [ -z "$(find "$DATA/last-update" -mtime -1 2>/dev/null)" ]; then
+  # 3. Daily refresh - YouTube changes often. If offline, carry on regardless.
+  "$UV" pip install --python "$PY" --upgrade -r "$REQ" >>"$LOG" 2>&1 && touch "$DATA/last-update"
+fi
+
+hide_progress
+cd "$APP" || fail "SwimDL's files are missing. Download SwimDL again."
+# exec keeps this process (and so the Dock icon) as SwimDL.
+exec "$PY" "$APP/app.py" --window >>"$LOG" 2>&1

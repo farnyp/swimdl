@@ -1,0 +1,12 @@
+# local environments and build output
+.venv/
+__pycache__/
+build/
+dist/
+*.spec
+
+# superseded v1 files (kept locally, not part of the project)
+SwimDL-App.cmd
+swim-dl.ps1
+swimdl.cmd
+swimdl_core.py

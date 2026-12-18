@@ -1,0 +1,8 @@
+* text=auto
+*.cmd text eol=crlf
+*.command text eol=lf
+packaging/mac/SwimDL text eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
