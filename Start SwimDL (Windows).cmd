@@ -3,13 +3,13 @@ setlocal
 title SwimDL
 cd /d "%~dp0"
 
-rem ---- find Python 3.10+ ----
+rem ---- find Python 3.11+ ----
 set "PY="
-py -3 -c "import sys; sys.exit(sys.version_info < (3,10))" >nul 2>nul && set "PY=py -3"
-if not defined PY python -c "import sys; sys.exit(sys.version_info < (3,10))" >nul 2>nul && set "PY=python"
+py -3 -c "import sys; sys.exit(sys.version_info < (3,11))" >nul 2>nul && set "PY=py -3"
+if not defined PY python -c "import sys; sys.exit(sys.version_info < (3,11))" >nul 2>nul && set "PY=python"
 if not defined PY (
   echo.
-  echo  SwimDL needs Python 3.10 or newer, which isn't installed.
+  echo  SwimDL needs Python 3.11 or newer, which isn't installed.
   echo  Opening the download page. When installing, tick "Add python.exe to PATH",
   echo  then double-click this launcher again.
   echo.

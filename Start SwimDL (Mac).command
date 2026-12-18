@@ -5,18 +5,18 @@ clear
 echo "SwimDL"
 echo
 
-# ---- find Python 3.10+ ----
+# ---- find Python 3.11+ ----
 PY=""
-for cand in python3 python3.13 python3.12 python3.11 python3.10 \
+for cand in python3 python3.13 python3.12 python3.11 \
             /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
             /opt/homebrew/bin/python3 /usr/local/bin/python3; do
   if command -v "$cand" >/dev/null 2>&1 && \
-     "$cand" -c 'import sys; sys.exit(sys.version_info < (3,10))' >/dev/null 2>&1; then
+     "$cand" -c 'import sys; sys.exit(sys.version_info < (3,11))' >/dev/null 2>&1; then
     PY="$cand"; break
   fi
 done
 if [ -z "$PY" ]; then
-  echo "SwimDL needs Python 3.10 or newer, which isn't installed."
+  echo "SwimDL needs Python 3.11 or newer, which isn't installed."
   echo "Opening the download page. Install it, then double-click this launcher again."
   open "https://www.python.org/downloads/macos/"
   read -n 1 -s -r -p "Press any key to close."

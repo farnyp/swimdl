@@ -23,7 +23,7 @@ jobs:
         python: ["3.12"]
         include:
           - os: ubuntu-latest
-            python: "3.10"   # oldest Python that running from source supports
+            python: "3.11"   # oldest Python the YouTube downloader supports
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

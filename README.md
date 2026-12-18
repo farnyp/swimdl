@@ -173,7 +173,7 @@ YouTube downloader can keep updating itself, since YouTube changes often.
 
 ### Run from source (Windows, Mac or Linux)
 
-Needs Python 3.10 or newer.
+Needs Python 3.11 or newer.
 
 ```sh
 python -m venv .venv
