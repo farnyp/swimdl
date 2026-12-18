@@ -12,6 +12,7 @@ import os
 import plistlib
 import shutil
 import string
+import re
 import subprocess
 import sys
 
@@ -167,6 +168,8 @@ def eject(root):
         return r.returncode == 0, (r.stdout + r.stderr).strip()
     if IS_WIN:
         letter = root[:2]
+        if not re.fullmatch(r"[A-Za-z]:", letter):  # it goes into a PowerShell command
+            return False, "That isn't a drive letter."
         ps = ("$d=(New-Object -ComObject Shell.Application).Namespace(17).ParseName('%s');"
               "if($d){$d.InvokeVerb('Eject')}" % letter)
         subprocess.run(["powershell", "-NoProfile", "-Command", ps],

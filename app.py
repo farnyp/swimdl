@@ -3,10 +3,19 @@
 Run it as a desktop app (python app.py --window, which the SwimDL apps do), or
 in your browser (python app.py). The page is served on 127.0.0.1 only, so
 nothing is reachable from other computers.
+
+Security: every API call needs a secret key that's made fresh at each launch.
+Only the window SwimDL opens is given it, and it's kept in a file only your own
+user account can read (for a second launch to hand over). Other programs,
+other people's accounts on the same computer, and websites can't drive SwimDL
+or read its settings. Settings and logs are readable by you alone.
 """
 
+import atexit
+import hmac
 import json
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -22,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import device
 import engine
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 HOST = "127.0.0.1"
 PORTS = range(8642, 8652)  # first free one; 8642 unless another program has it
 PORT = PORTS[0]
@@ -30,7 +39,20 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".swimdl.json")
 if "--config" in sys.argv[:-1]:  # alternate settings file (handy for testing)
     CONFIG_PATH = sys.argv[sys.argv.index("--config") + 1]
+# Where a running SwimDL leaves its port and key for a second launch to find.
+SESSION_PATH = os.path.join(os.path.dirname(os.path.abspath(CONFIG_PATH)), ".swimdl-session")
+TOKEN = secrets.token_urlsafe(32)  # this launch's API key
 PARALLEL_TRACKS = 3
+
+
+def write_private(path, text):
+    """Write a file that only the current user can read (mode 600 on Mac/Linux;
+    on Windows the user's own profile folder already keeps others out)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    if os.name != "nt":
+        os.chmod(path, 0o600)  # in case the file already existed with looser rights
 
 # --------------------------------------------------------------------------
 # Settings
@@ -63,8 +85,7 @@ def load_settings():
 
 def save_settings():
     try:
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2)
+        write_private(CONFIG_PATH, json.dumps(settings, indent=2))
     except OSError:
         pass
 
@@ -375,21 +396,43 @@ def allowed_hosts():
     return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
 
+def page_csp(nonce):
+    """Content Security Policy for the page: only SwimDL's own script runs (even if
+    a song title somehow slipped HTML past the page's escaping), and the page can
+    talk to this server only."""
+    return ("default-src 'none'; "
+            f"script-src 'nonce-{nonce}'; "
+            "style-src 'unsafe-inline'; "
+            "img-src https: data:; "
+            "connect-src 'self'; "
+            "base-uri 'none'; frame-ancestors 'none'")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
     def _host_ok(self):
+        # Blocks "DNS rebinding": a website pointing its own name at 127.0.0.1.
         return self.headers.get("Host", "") in allowed_hosts()
+
+    def _key_ok(self):
+        # Websites can't send this header without a CORS preflight (never
+        # approved here), and other programs don't know the key.
+        return hmac.compare_digest(self.headers.get("X-SwimDL", ""), TOKEN)
 
     def do_GET(self):
         if not self._host_ok():
@@ -399,8 +442,18 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         try:
             if path in ("/", "/index.html"):
+                # The page itself holds nothing private; the key reaches it in the
+                # address's #fragment, which browsers never send to a server.
+                nonce = secrets.token_urlsafe(16)
                 with open(os.path.join(APP_DIR, "ui.html"), "rb") as f:
-                    return self._send(200, f.read(), "text/html")
+                    page = f.read().replace(b"<script>", f'<script nonce="{nonce}">'.encode())
+                return self._send(200, page, "text/html", {
+                    "Content-Security-Policy": page_csp(nonce),
+                    "X-Frame-Options": "DENY"})
+            if path == "/api/hello":  # lets a second launch spot SwimDL; reveals nothing
+                return self._send(200, {"app": "SwimDL"})
+            if not self._key_ok():
+                return self._send(403, {"error": "forbidden"})
             if path == "/api/state":
                 with jobs_lock:
                     js = [j.public() for j in reversed(jobs)]
@@ -422,11 +475,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": _friendly(e)})
 
     def do_POST(self):
-        # The custom header can't be sent cross-site without a CORS preflight,
-        # which this server never approves - so other websites can't drive it.
-        if not self._host_ok() or self.headers.get("X-SwimDL") != "1":
+        if not self._host_ok() or not self._key_ok():
             return self._send(403, {"error": "forbidden"})
-        length = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            return self._send(400, {"error": "bad length"})
+        if not 0 <= length <= 1_000_000:
+            return self._send(413, {"error": "too big"})
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
@@ -505,7 +561,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/open-folder":
             target = settings["out_dir"]
             name = body.get("name")
-            if name and os.path.isdir(os.path.join(target, name)) and os.sep not in name:
+            if (isinstance(name, str) and name not in (".", "..")
+                    and not any(c in name for c in "/\\:")
+                    and os.path.isdir(os.path.join(target, name))):
                 target = os.path.join(target, name)
             if body.get("drive") and device.is_drive(body["drive"]):
                 target = body["drive"]
@@ -549,7 +607,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/quit":
             self._send(200, {"ok": True})
-            threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+            threading.Thread(target=lambda: (time.sleep(0.3), remove_session(), os._exit(0)),
+                             daemon=True).start()
             return None
 
         return self._send(404, {"error": "not found"})
@@ -564,7 +623,7 @@ WINDOW_ICON = os.path.join(APP_DIR, "icon.ico" if os.name == "nt" else "icon.png
 def _probe(port):
     """What answers on this port: 'swimdl', 'other', or None (nothing)."""
     try:
-        with urllib.request.urlopen(f"http://{HOST}:{port}/api/state", timeout=2) as r:
+        with urllib.request.urlopen(f"http://{HOST}:{port}/api/hello", timeout=2) as r:
             return "swimdl" if json.loads(r.read()).get("app") == "SwimDL" else "other"
     except urllib.error.HTTPError:
         return "other"
@@ -572,17 +631,51 @@ def _probe(port):
         return None
 
 
-def _bring_existing_to_front(url):
-    """Another copy is already running: ask it to show its window (or open the page)."""
+def read_session():
+    """The running SwimDL's {"port", "token"}, from the file only this user can read."""
     try:
-        req = urllib.request.Request(url + "/api/focus", data=b"{}", method="POST",
-                                     headers={"X-SwimDL": "1", "Content-Type": "application/json"})
+        with open(SESSION_PATH, encoding="utf-8") as f:
+            s = json.load(f)
+        return s if isinstance(s.get("token"), str) and isinstance(s.get("port"), int) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def write_session():
+    try:
+        write_private(SESSION_PATH, json.dumps({"port": PORT, "token": TOKEN}))
+    except OSError:
+        traceback.print_exc()
+
+
+def remove_session():
+    s = read_session()
+    if s and s["token"] == TOKEN:  # leave another launch's file alone
+        try:
+            os.remove(SESSION_PATH)
+        except OSError:
+            pass
+
+
+def page_url(port=None, token=None):
+    return f"http://{HOST}:{port or PORT}/#k={token or TOKEN}"
+
+
+def _bring_existing_to_front(port):
+    """Another copy is already running: ask it to show its window (or open the page)."""
+    s = read_session()
+    if not s or s["port"] != port:
+        # Another user's SwimDL, or ours from before it lost its file: can't use it.
+        return False
+    try:
+        req = urllib.request.Request(f"http://{HOST}:{port}/api/focus", data=b"{}", method="POST",
+                                     headers={"X-SwimDL": s["token"], "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=3) as r:
-            if json.loads(r.read()).get("window"):
-                return
+            if not json.loads(r.read()).get("window"):
+                webbrowser.open(page_url(port, s["token"]))
+            return True
     except Exception:
-        pass
-    webbrowser.open(url)
+        return False
 
 
 def open_server():
@@ -592,10 +685,9 @@ def open_server():
         try:
             server = Server((HOST, port), Handler)
         except OSError:
-            if _probe(port) == "swimdl":
-                _bring_existing_to_front(f"http://{HOST}:{port}")
+            if _probe(port) == "swimdl" and _bring_existing_to_front(port):
                 return None
-            continue  # some other program has this port
+            continue  # some other program (or someone else's SwimDL) has this port
         PORT = port
         return server
     raise SystemExit("SwimDL couldn't find a free port (8642-8651).")
@@ -608,6 +700,8 @@ def _log_to_file():
         return
     try:
         f = open(path, "a", encoding="utf-8", buffering=1)
+        if os.name != "nt":
+            os.chmod(path, 0o600)
         f.write(f"\n--- SwimDL {VERSION} {time.ctime()}\n")
         sys.stdout = sys.stderr = f
     except OSError:
@@ -647,14 +741,16 @@ def main():
     _log_to_file()
     load_settings()
     try:
-        os.makedirs(settings["out_dir"], exist_ok=True)
+        os.makedirs(settings["out_dir"], mode=0o700, exist_ok=True)  # new folders: yours only
     except OSError:  # e.g. a folder on a drive that's gone: fall back to the default
         settings["out_dir"] = os.path.join(MUSIC, "SwimDL")
-        os.makedirs(settings["out_dir"], exist_ok=True)
+        os.makedirs(settings["out_dir"], mode=0o700, exist_ok=True)
     server = open_server()
     if server is None:
         return  # already running; its window was brought to the front
-    url = f"http://{HOST}:{PORT}"
+    write_session()
+    atexit.register(remove_session)
+    url = page_url()
     threading.Thread(target=download_worker, daemon=True).start()
 
     webview = None
@@ -683,11 +779,12 @@ def main():
             webbrowser.open(url)
             while True:  # the server thread keeps running; Quit in the page stops it
                 time.sleep(3600)
+        remove_session()
         os._exit(0)
 
     if "--no-browser" not in sys.argv:
         threading.Thread(target=lambda: (time.sleep(0.6), webbrowser.open(url)), daemon=True).start()
-    print(f"SwimDL is running at {url}")
+    print(f"SwimDL is running at http://{HOST}:{PORT}")
     print(f"Music is saved to {settings['out_dir']}")
     print("Leave this window open while you use SwimDL. Use Quit in the app to stop it.")
     try:

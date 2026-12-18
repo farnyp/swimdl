@@ -91,7 +91,31 @@ light or dark mode, and respects "reduce motion".
   it.
 - **Use my browser's YouTube sign-in** (off by default): only needed for songs
   YouTube age-restricts. SwimDL reads that browser's YouTube sign-in on your
-  computer and sends it only to YouTube.
+  computer and sends it only to YouTube. Note that YouTube then sees those
+  downloads as coming from your account.
+
+## Privacy and security
+
+- **No account, no tracking.** SwimDL has no sign-up, no analytics and no
+  servers of its own. Your searches go only to YouTube Music or Spotify, and
+  downloads come from the site the music is on.
+- **Everything stays with you.** Each person on a computer gets their own
+  settings, music folder and app data, in their own user folders. On a Mac or
+  Linux these files are readable by you alone.
+- **Nothing about you goes into the music.** MP3s are tagged with the song's
+  title, artist, album and track number, never your name, account or computer.
+- **Only your SwimDL window can control SwimDL.** Its built-in server listens
+  on this computer only, and each launch makes a new secret key that only
+  your window and your user account can read. Websites, other programs and
+  other people's accounts on the same computer can't drive it or read your
+  settings. The window also runs only SwimDL's own code, so a song title with
+  hidden code in it is shown as plain text.
+- **Checked downloads.** On first start the apps download a small setup tool
+  (uv) and check it against a known fingerprint before running it. Python and
+  the downloader libraries come from their official sources over HTTPS.
+
+Found a security problem? Please report it privately, as described in
+[SECURITY.md](SECURITY.md).
 
 ## Where the music comes from
 
@@ -141,7 +165,8 @@ Please use SwimDL only for music you have the right to download.
 Delete the app (**SwimDL.app** or **SwimDL-Windows.exe**), then delete its
 data folder: `~/Library/Application Support/SwimDL` on a Mac, or
 `%LOCALAPPDATA%\SwimDL` on Windows. Your settings are in `.swimdl.json` in your
-home folder. Your music in Music → SwimDL isn't touched.
+home folder (`.swimdl-session` there only exists while SwimDL runs). Your music
+in Music → SwimDL isn't touched.
 
 ---
 
@@ -151,6 +176,14 @@ SwimDL is a small Python app. A local web server (`app.py`, listening only on
 `127.0.0.1`, port 8642 or the next free one) serves a single page (`ui.html`),
 shown in a native window by [pywebview](https://pywebview.flowrl.com/). If no
 native window is available, SwimDL opens in the default browser instead.
+
+Every API call carries the header `X-SwimDL: <key>`. The key is made fresh at
+each launch and reaches the page in the address's `#k=` fragment, which is
+never sent to a server. It's also stored in `~/.swimdl-session` (mode 600) so a
+second launch can hand over to the first. The server also checks the `Host`
+header (against DNS rebinding) and serves the page with a strict Content
+Security Policy (only its own nonce-tagged script runs). `GET /api/hello` is
+the only call that works without the key, and it reveals nothing but the name.
 
 | File | What it does |
 |---|---|
@@ -197,7 +230,9 @@ python -m pytest -m network           # live YouTube Music and Spotify checks
 
 The tests cover file naming on every filesystem, link parsing, song matching,
 copying to a device (with a folder standing in for the drive), the local
-server's security rules, and the interface's accessibility: every control has a
+server's security rules (the key, the page's security policy, private
+files), the build's supply chain (checked uv downloads, pinned GitHub
+Actions, a read-only workflow), and the interface's accessibility: every control has a
 name, and text contrast meets WCAG AA in light and dark mode.
 
 ### Build the apps

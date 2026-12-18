@@ -11,8 +11,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only by default; only the release job may write (to create the release).
 permissions:
-  contents: write
+  contents: read
+
+# Actions are pinned to exact commits (a moved tag can't swap in other code);
+# Dependabot proposes updates (.github/dependabot.yml).
 
 jobs:
   test:
@@ -26,8 +30,10 @@ jobs:
             python: "3.11"   # oldest Python the YouTube downloader supports
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
       - name: Install
@@ -44,8 +50,10 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Build SwimDL-Windows.exe
@@ -54,7 +62,7 @@ jobs:
           python packaging/build.py windows
         env:
           SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: SwimDL-Windows
           path: dist/SwimDL-Windows.exe
@@ -63,12 +71,14 @@ jobs:
     needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build SwimDL-Mac.zip
         run: python3 packaging/build.py mac
         env:
           SWIMDL_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: SwimDL-Mac
           path: dist/SwimDL-Mac.zip
@@ -81,23 +91,31 @@ jobs:
           ls -l SwimDL.app/Contents/MacOS
           SwimDL.app/Contents/MacOS/SwimDL > launcher.out 2>&1 &
           for i in $(seq 1 120); do
-            curl -sf http://127.0.0.1:8642/api/state > state.json && break
+            curl -sf http://127.0.0.1:8642/api/hello > /dev/null && break
             sleep 5
           done
+          # The API needs this launch's key, from the file only this user can read.
+          KEY="$(python3 -c "import json,os; print(json.load(open(os.path.expanduser('~/.swimdl-session')))['token'])")"
+          echo "::add-mask::$KEY"
+          echo "KEY=$KEY" >> "$GITHUB_ENV"
+          ls -l ~/.swimdl-session
+          ls -l ~/.swimdl-session | grep -q '^-rw-------' || { echo "Key file isn't private"; exit 1; }
+          echo "--- without the key"; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8642/api/state | grep -q 403 && echo "refused, good" || exit 1
+          curl -sf -H "X-SwimDL: $KEY" http://127.0.0.1:8642/api/state > state.json
           echo "--- setup.log"; tail -40 "$HOME/Library/Application Support/SwimDL/setup.log" || true
           echo "--- state"; cat state.json
           grep -q '"window": true' state.json && echo "Opened in its own window" || { echo "No app window"; exit 1; }
       - name: "Test: search"
         run: |
-          curl -sf "http://127.0.0.1:8642/api/search?q=dua%20lipa&kind=songs" \
+          curl -sf -H "X-SwimDL: $KEY" "http://127.0.0.1:8642/api/search?q=dua%20lipa&kind=songs" \
             | python3 -c "import json,sys; r=json.load(sys.stdin)['results']; print(len(r), 'results; first:', r[0]['title'], '-', r[0]['artist']); assert r"
       - name: "Test: download one song (YouTube may block CI servers)"
         continue-on-error: true
         run: |
-          curl -sf -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' \
+          curl -sf -X POST -H "X-SwimDL: $KEY" -H 'Content-Type: application/json' \
             -d '{"text":"https://music.youtube.com/watch?v=qumO-vBey2Q"}' http://127.0.0.1:8642/api/queue
           for i in $(seq 1 60); do
-            curl -sf http://127.0.0.1:8642/api/state > state.json
+            curl -sf -H "X-SwimDL: $KEY" http://127.0.0.1:8642/api/state > state.json
             python3 -c "import json; j=json.load(open('state.json'))['jobs'][0]; print(j['status'], j['message'], [t['note'] for t in j['tracks']]); exit(0 if j['status'] in ('done','error','partial') else 1)" && break
             sleep 5
           done
@@ -106,7 +124,7 @@ jobs:
       - name: Screenshot
         if: always()
         run: screencapture -x "$RUNNER_TEMP/swimdl-mac.png" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: mac-test-screenshot
@@ -115,14 +133,16 @@ jobs:
       - name: Quit
         if: always()
         run: |
-          curl -s -X POST -H 'X-SwimDL: 1' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8642/api/quit || true
+          curl -s -X POST -H "X-SwimDL: $KEY" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8642/api/quit || true
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, mac]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: out
       - name: Publish release

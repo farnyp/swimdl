@@ -21,6 +21,12 @@ import urllib.request
 import zipfile
 
 UV_VERSION = "0.13.17"
+# SHA-256 of the official uv downloads, from github.com/astral-sh/uv/releases.
+# A download that doesn't match is never run.
+UV_SHA256 = {
+    "x86_64": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+    "aarch64": "7f95115162af9e345304e9b4e3c7a24e0d0e1601220103b4fbffb7c1dd6adfe9",
+}
 PY_VERSION = "3.12"
 NO_WINDOW = 0x08000000
 DETACHED = 0x00000008
@@ -114,10 +120,17 @@ def setup(needs_setup, needs_refresh, req_hash, status):
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
                 data = r.read()
+            got = hashlib.sha256(data).hexdigest()
+            if got != UV_SHA256[arch]:
+                _log(f"uv checksum mismatch: got {got}, expected {UV_SHA256[arch]}")
+                raise SetupError("The setup download didn't match what was expected, so SwimDL "
+                                 "didn't use it. Check your connection and try again later.")
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 os.makedirs(os.path.dirname(UV), exist_ok=True)
                 with open(UV, "wb") as f:
                     f.write(z.read("uv.exe"))
+        except SetupError:
+            raise
         except Exception as e:
             _log(traceback.format_exc())
             raise SetupError("Couldn't download setup tools. Check your internet connection.") from e

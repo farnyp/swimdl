@@ -125,3 +125,33 @@ def test_page_script_parses(tmp_path):
     f.write_text(script, encoding="utf-8")
     r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ---- security ---------------------------------------------------------------
+
+def test_no_inline_event_handlers():
+    # The page's security policy only runs SwimDL's own <script>, so handlers
+    # written into the HTML (onclick="...") would be blocked; there must be none.
+    assert not re.search(r"""\son[a-z]+\s*=\s*["']""", UI)
+    assert not re.search(r"""(href|src|action)\s*=\s*["']\s*javascript:""", UI, re.I)
+
+
+def test_outside_links_and_pictures_go_through_safe_url():
+    for attr in ("href", "src"):
+        for m in re.finditer(attr + r'="\$\{([^}]*)\}', UI):
+            assert m.group(1).startswith("esc(safeUrl("), m.group(0)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_safe_url_only_allows_web_links(tmp_path):
+    line = re.search(r"^const safeUrl = .*$", UI, re.M).group(0)
+    f = tmp_path / "t.js"
+    f.write_text(line + """
+const cases = {"https://music.youtube.com/watch?v=x": true, "http://a.b/c": true,
+  "javascript:alert(1)": false, " javascript:alert(1)": false, "JAVASCRIPT:x": false,
+  "data:text/html,x": false, "file:///etc/passwd": false, "//evil.example": false, "": false};
+for (const [u, ok] of Object.entries(cases))
+  if ((safeUrl(u) !== "") !== ok) { console.error("wrong for", u); process.exit(1); }
+""", encoding="utf-8")
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

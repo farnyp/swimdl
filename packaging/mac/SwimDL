@@ -21,6 +21,7 @@ PY="$VENV/bin/python"
 REQ="$APP/requirements.txt"
 
 mkdir -p "$DATA/bin" || exit 1
+chmod 700 "$DATA"   # your settings, logs and key: yours only
 : > "$LOG"
 export UV_PYTHON_INSTALL_DIR="$DATA/python"
 export UV_CACHE_DIR="$DATA/cache"
@@ -54,13 +55,26 @@ REQ_HASH="$(shasum "$REQ" | cut -d' ' -f1)"
 # 1. uv: a small tool that fetches Python and packages.
 if [ ! -x "$UV" ]; then
   show_progress
+  # SHA-256 of the official uv downloads (github.com/astral-sh/uv/releases).
+  # A download that doesn't match is never run.
   case "$(uname -m)" in
-    arm64) TARGET="aarch64-apple-darwin" ;;
-    *)     TARGET="x86_64-apple-darwin" ;;
+    arm64) TARGET="aarch64-apple-darwin"
+           UV_SHA="12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab" ;;
+    *)     TARGET="x86_64-apple-darwin"
+           UV_SHA="eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff" ;;
   esac
   echo "Downloading uv $UV_VERSION ($TARGET)" >>"$LOG"
-  curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$TARGET.tar.gz" \
-    | tar -xzf - -C "$DATA/bin" --strip-components 1 "uv-$TARGET/uv" >>"$LOG" 2>&1
+  TMP_TGZ="$(mktemp "${TMPDIR:-/tmp}/swimdl-uv.XXXXXX")"
+  curl -fsSL -o "$TMP_TGZ" "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$TARGET.tar.gz" \
+    || { rm -f "$TMP_TGZ"; fail "Couldn't download setup tools. Check your internet connection and open SwimDL again."; }
+  GOT_SHA="$(shasum -a 256 "$TMP_TGZ" | cut -d' ' -f1)"
+  if [ "$GOT_SHA" != "$UV_SHA" ]; then
+    echo "uv checksum mismatch: got $GOT_SHA, expected $UV_SHA" >>"$LOG"
+    rm -f "$TMP_TGZ"
+    fail "The setup download didn't match what was expected, so SwimDL didn't use it. Try again later."
+  fi
+  tar -xzf "$TMP_TGZ" -C "$DATA/bin" --strip-components 1 "uv-$TARGET/uv" >>"$LOG" 2>&1
+  rm -f "$TMP_TGZ"
   [ -x "$UV" ] || fail "Couldn't download setup tools. Check your internet connection and open SwimDL again."
 fi
 
