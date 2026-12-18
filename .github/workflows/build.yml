@@ -123,7 +123,11 @@ jobs:
           ls -l ~/.swimdl-session
           ls -l ~/.swimdl-session | grep -q '^-rw-------' || { echo "Key file isn't private"; exit 1; }
           echo "--- without the key"; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8642/api/state | grep -q 403 && echo "refused, good" || exit 1
-          curl -sf -H "X-SwimDL: $KEY" http://127.0.0.1:8642/api/state > state.json
+          for i in $(seq 1 10); do
+            curl -sf -H "X-SwimDL: $KEY" http://127.0.0.1:8642/api/state > state.json
+            grep -q '"window": true' state.json && break
+            sleep 2
+          done
           echo "--- setup.log"; tail -40 "$HOME/Library/Application Support/SwimDL/setup.log" || true
           echo "--- state"; cat state.json
           grep -q '"window": true' state.json && echo "Opened in its own window" || { echo "No app window"; exit 1; }

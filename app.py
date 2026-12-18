@@ -770,11 +770,11 @@ def main():
 
     if webview is not None:
         # Desktop app: the page lives in its own window; closing it quits SwimDL.
-        threading.Thread(target=server.serve_forever, daemon=True).start()
         _mac_dress_up()
         win = webview.create_window("SwimDL", url, width=1200, height=840, min_size=(760, 560),
                                     background_color="#f4f7fa")
-        WINDOW.append(win)
+        WINDOW.append(win)  # before serving, so the API never reports "no window" by mistake
+        threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             # On Windows insist on Edge WebView2: if it's missing, the browser is the better fallback.
             gui = "edgechromium" if os.name == "nt" else None
